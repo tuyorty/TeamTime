@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import partial
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -32,16 +33,37 @@ from teamtime.db.models import (
     SprintTask,
     TelegramIdentity,
 )
-from teamtime.parsing import Interval, MessageKind, PlanDayKind, person_key
+from teamtime.parsing import (
+    Interval,
+    MessageKind,
+    ParseStatus,
+    PlanDayKind,
+    parse_schedule,
+    person_key,
+)
 from teamtime.parsing.schedule import NAME_RE
 from teamtime.services import audit, events
 from teamtime.services.facts import current_dailies, current_plans
-from teamtime.services.ingest import IngestOutcome, interpret, next_version, retract_derived
+from teamtime.services.ingest import (
+    IngestOutcome,
+    StaleScheduleAssignmentError,
+    interpret,
+    next_plan_version,
+    next_version,
+    retract_derived,
+    write_plan_version,
+)
+from teamtime.services.matching import employee_by_person
+from teamtime.services.serialize import result_to_json
 from teamtime.services.settings import AppSettings
 
 
 class EditError(ValueError):
     """Ошибка правки, текст показывается пользователю."""
+
+
+class StaleInboxError(EditError):
+    """Инбокс изменился после открытия карточки."""
 
 
 class _Keep:
@@ -197,13 +219,46 @@ async def set_plan_day(
     note: str | None = None,
     actor: str,
     reason: str = "",
+    fix_parse_id: int | None = None,
 ) -> SchedulePlan:
     """Новая ручная версия плана недели, где изменён один день. ``kind=None`` убирает день."""
+    return await write_plan_version(
+        session,
+        partial(
+            _set_plan_day,
+            session,
+            employee_id,
+            day,
+            kind,
+            intervals,
+            note,
+            actor,
+            reason,
+            fix_parse_id,
+        ),
+    )
+
+
+async def _set_plan_day(
+    session: AsyncSession,
+    employee_id: int,
+    day: date,
+    kind: PlanDayKind | None,
+    intervals: list[tuple[int, int]] | None,
+    note: str | None,
+    actor: str,
+    reason: str,
+    fix_parse_id: int | None,
+) -> SchedulePlan:
     from teamtime.services.facts import load_cells
     from teamtime.services.settings import load_settings
 
+    # Личная правка бота и разбор сообщения сначала блокируют запись инбокса,
+    # затем создают версию плана недели.
+    fixed = await _lock_current_parse(session, fix_parse_id) if fix_parse_id is not None else None
     week_start = day - timedelta(days=day.weekday())
     iso = week_start.isocalendar()
+    plan_version = await next_plan_version(session, employee_id, week_start)
     plans = await current_plans(session, week_start, week_start + timedelta(days=6), [employee_id])
     previous = next((p for p in plans if p.week_start == week_start), None)
     cells = await load_cells(
@@ -253,13 +308,7 @@ async def set_plan_day(
         week_start=week_start,
         sprint_start=previous.sprint_start if previous else week_start,
         sprint_end=previous.sprint_end if previous else week_start + timedelta(days=5),
-        version=await next_version(
-            session,
-            SchedulePlan,
-            SchedulePlan.employee_id == employee_id,
-            SchedulePlan.iso_year == iso.year,
-            SchedulePlan.iso_week == iso.week,
-        ),
+        version=plan_version,
         source=Source.MANUAL,
         source_version_id=previous.source_version_id if previous else None,
         parse_result_id=previous.parse_result_id if previous else None,
@@ -297,6 +346,8 @@ async def set_plan_day(
         reason=reason,
     )
     await events.notify(session, "plan.changed", employee_id=employee_id, dates=[day.isoformat()])
+    if fixed is not None:
+        await _resolve_parse(session, fixed, Resolution.FIXED, actor=actor)
     return plan
 
 
@@ -557,13 +608,33 @@ async def link_identity(
 async def resolve_parse(
     session: AsyncSession, parse_id: int, resolution: Resolution, *, actor: str, reason: str = ""
 ) -> ParseResultRow:
-    row = await session.get(
-        ParseResultRow, parse_id, options=[selectinload(ParseResultRow.version)]
+    row = await _lock_current_parse(session, parse_id)
+    return await _resolve_parse(session, row, resolution, actor=actor, reason=reason)
+
+
+async def _lock_current_parse(session: AsyncSession, parse_id: int) -> ParseResultRow:
+    row = await session.scalar(
+        select(ParseResultRow)
+        .where(ParseResultRow.id == parse_id, ParseResultRow.is_latest)
+        .options(selectinload(ParseResultRow.version))
+        .execution_options(populate_existing=True)
+        .with_for_update(key_share=True)
     )
-    if row is None:
-        raise EditError("Запись инбокса не найдена")
-    if not row.is_latest:
+    if row is not None:
+        return row
+    if await session.get(ParseResultRow, parse_id) is not None:
         raise EditError("У сообщения уже есть новый разбор или правка. Обновите инбокс")
+    raise EditError("Запись инбокса не найдена")
+
+
+async def _resolve_parse(
+    session: AsyncSession,
+    row: ParseResultRow,
+    resolution: Resolution,
+    *,
+    actor: str,
+    reason: str = "",
+) -> ParseResultRow:
     if resolution in {Resolution.ACCEPTED, Resolution.FIXED} and any(
         issue["code"] in {"posted_for_other", "schedule_person_mismatch"}
         or (row.kind is MessageKind.SCHEDULE and issue["code"] == "identity_not_linked")
@@ -577,7 +648,7 @@ async def resolve_parse(
     elif resolution is Resolution.IGNORED:
         raw = await session.get(RawMessage, row.version.raw_message_id)
         assert raw is not None
-        await retract_derived(session, raw)
+        await retract_derived(session, raw, keep_assigned_plans=True)
     before = {"resolution": row.resolution.value}
     row.resolution = resolution
     row.resolved_at = clock.now()
@@ -588,6 +659,97 @@ async def resolve_parse(
     )  # fmt: skip
     await events.notify(session, "inbox.changed", parse_result_id=row.id)
     return row
+
+
+async def assign_schedule(
+    session: AsyncSession,
+    parse_id: int,
+    employee_id: int,
+    settings: AppSettings,
+    *,
+    actor: str,
+    reason: str,
+) -> ParseResultRow:
+    """Подтвердить адресата текущей версии расписания, отвергнутой из-за ФИО."""
+    reason = reason.strip()
+    if not reason:
+        raise EditError("Укажите причину назначения расписания")
+    raw = await session.scalar(
+        select(RawMessage)
+        .join(RawMessageVersion, RawMessageVersion.raw_message_id == RawMessage.id)
+        .join(ParseResultRow, ParseResultRow.message_version_id == RawMessageVersion.id)
+        .where(ParseResultRow.id == parse_id)
+        .execution_options(populate_existing=True)
+        .with_for_update(of=RawMessage, key_share=True)
+    )
+    if raw is None:
+        raise EditError("Запись инбокса не найдена")
+    row = await session.scalar(
+        select(ParseResultRow)
+        .where(ParseResultRow.id == parse_id, ParseResultRow.is_latest)
+        .options(selectinload(ParseResultRow.version))
+        .execution_options(populate_existing=True)
+        .with_for_update(key_share=True)
+    )
+    if (
+        row is None
+        or row.resolution is not Resolution.PENDING
+        or row.version.version != raw.latest_version
+    ):
+        raise StaleInboxError("Запись изменилась. Обновите инбокс")
+    if (
+        row.kind is not MessageKind.SCHEDULE
+        or not row.employee_unresolved
+        or not any(
+            issue["code"] in {"posted_for_other", "schedule_person_mismatch"}
+            for issue in row.issues
+        )
+    ):
+        raise EditError("Назначение доступно только для расписания с несовпадением ФИО")
+    result = parse_schedule(row.version.text, raw.sent_at, settings.tz)
+    if (
+        result.schedule is None
+        or result.schedule.person is None
+        or result.status is ParseStatus.FAILED
+    ):
+        raise EditError("Расписание содержит ошибки. Исправьте текст и переразберите сообщение")
+    if result_to_json(result) != row.data:
+        raise StaleInboxError("Текущий разбор отличается от показанного. Переразберите сообщение")
+    employee = await session.get(Employee, employee_id)
+    if employee is None or not employee.is_active:
+        raise EditError("Выберите активного сотрудника")
+    named = await employee_by_person(session, result.schedule.person)
+    if named is not None and named.id != employee.id:
+        raise EditError("Выберите сотрудника, чьё ФИО указано в расписании")
+    version = row.version
+    try:
+        outcome = await interpret(
+            session, raw, version, settings, actor=actor, schedule_assignee=employee
+        )
+    except StaleScheduleAssignmentError as exc:
+        raise StaleInboxError(str(exc)) from exc
+    assert outcome.parse_result_id is not None
+    assigned = await session.get(ParseResultRow, outcome.parse_result_id)
+    assert assigned is not None
+    await audit.record(
+        session,
+        actor=actor,
+        action="inbox.schedule_assign",
+        entity_type="parse_result",
+        entity_id=assigned.id,
+        employee_id=employee.id,
+        before={"parse_result_id": parse_id, "issues": [issue["code"] for issue in row.issues]},
+        after={
+            "employee_id": employee.id,
+            "employee": employee.short_name,
+            "raw_message_id": raw.id,
+            "message_version": version.version,
+            "author": raw.author_name,
+            "resolution": assigned.resolution.value,
+        },
+        reason=reason,
+    )
+    return assigned
 
 
 async def _resolve_schedule(

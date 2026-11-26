@@ -424,6 +424,39 @@ async def test_fix_time_via_fsm(tg: Telegram, maker) -> None:
     assert dailies[0].intervals[0].start_sec == 11 * 3600
 
 
+@pytest.mark.parametrize("stale", [False, True])
+async def test_fix_schedule_day_checks_current_message_version(tg: Telegram, maker, stale) -> None:
+    text = f.schedule_text()
+    message_id = await tg.group(501, text, thread=f.SCHEDULE_THREAD)
+    async with maker() as s:
+        parse_id = await s.scalar(select(ParseResultRow.id).where(ParseResultRow.is_latest))
+    assert parse_id is not None
+    await tg.press(501, FixCb(action="day", parse_id=parse_id, value=0).pack())
+    if stale:
+        await tg.group(
+            501,
+            text.replace("задача один", "новая задача"),
+            thread=f.SCHEDULE_THREAD,
+            message_id=message_id,
+            edit=True,
+        )
+    await tg.private(501, "12:00 - 18:00")
+
+    async with maker() as s:
+        day = date(2026, 10, 26)
+        [plan] = await current_plans(s, day, day)
+        row = await s.get(ParseResultRow, parse_id)
+    assert row is not None
+    if stale:
+        assert "уже есть новый разбор или правка" in tg.session.texts()[-1]
+        assert plan.days[0].start_sec == 10 * 3600
+        assert plan.tasks[0].text == "новая задача"
+    else:
+        assert "Готово" in tg.session.texts()[-1]
+        assert plan.days[0].start_sec == 12 * 3600
+        assert row.resolution is Resolution.FIXED
+
+
 async def test_someone_else_cannot_fix(tg: Telegram) -> None:
     await tg.group(501, "23.10.2026\n10:00 - 18:00\n- без эффективности")
     await tg.private(502, "/start fix_1")

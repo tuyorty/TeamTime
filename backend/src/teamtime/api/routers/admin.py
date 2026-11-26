@@ -370,6 +370,38 @@ class ResolveIn(BaseModel):
     reason: str = ""
 
 
+class AssignScheduleIn(BaseModel):
+    employee_id: int = Field(gt=0)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@router.post(
+    "/inbox/{parse_id}/assign-schedule",
+    summary="Подтвердить адресата расписания при несовпадении ФИО",
+)
+async def assign_schedule(
+    parse_id: int,
+    body: AssignScheduleIn,
+    session: SessionDep,
+    settings: AppSettingsDep,
+    actor: AdminDep,
+) -> OkOut:
+    try:
+        row = await manual.assign_schedule(
+            session, parse_id, body.employee_id, settings, actor=actor, reason=body.reason
+        )
+    except manual.StaleInboxError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except manual.EditError as exc:
+        raise _bad(exc) from exc
+    detail = (
+        "Сотрудник подтверждён. Проверьте оставшиеся предупреждения в инбоксе"
+        if row.resolution is Resolution.PENDING
+        else "Расписание принято"
+    )
+    return OkOut(detail=detail)
+
+
 @router.post("/inbox/{parse_id}/resolve", summary="Принять или игнорировать запись инбокса")
 async def resolve(parse_id: int, body: ResolveIn, session: SessionDep, actor: AdminDep) -> OkOut:
     if body.resolution not in {Resolution.ACCEPTED, Resolution.IGNORED, Resolution.PENDING}:

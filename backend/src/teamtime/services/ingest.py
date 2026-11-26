@@ -6,11 +6,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from functools import partial
 from typing import Any
 
-from sqlalchemy import func, or_, select, update
+from asyncpg import UniqueViolationError
+from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -53,6 +57,7 @@ from teamtime.services.facts import (
     message_times,
     plan_history,
     plan_in_force,
+    stated_at,
 )
 from teamtime.services.matching import (
     candidates_by_surname,
@@ -65,6 +70,15 @@ from teamtime.services.settings import AppSettings, load_settings
 log = get_logger(__name__)
 
 TOPIC_TO_KIND = {TopicKind.SCHEDULE: MessageKind.SCHEDULE, TopicKind.DAILY: MessageKind.DAILY}
+SCHEDULE_ASSIGNMENT = "schedule_admin_assigned"
+
+
+class StaleScheduleAssignmentError(ValueError):
+    """У сотрудника уже есть более свежий план на эту неделю."""
+
+
+def assigned_by_admin(row: ParseResultRow) -> bool:
+    return any(issue["code"] == SCHEDULE_ASSIGNMENT for issue in row.issues)
 
 
 @dataclass(frozen=True, slots=True)
@@ -265,41 +279,80 @@ async def interpret(
     identity: TelegramIdentity | None = None,
     hint: MessageKind | None = None,
     actor: str = "bot",
+    schedule_assignee: Employee | None = None,
 ) -> IngestOutcome:
     """Разобрать версию сообщения и пересоздать производные версии плана или дейлика.
 
     Вызывается при приёме, правке и переразборе (например, после привязки аккаунта).
     """
-    if identity is None and raw.author_tg_id is not None:
+    # При приёме отправитель уже заблокирован. Переразбор читает привязку, но не
+    # захватывает отправителя после блокировки исходного сообщения.
+    save_suggestion = identity is not None
+    if schedule_assignee is None and identity is None and raw.author_tg_id is not None:
         identity = await session.scalar(
-            select(TelegramIdentity).where(TelegramIdentity.telegram_user_id == raw.author_tg_id)
+            select(TelegramIdentity)
+            .where(TelegramIdentity.telegram_user_id == raw.author_tg_id)
+            .execution_options(populate_existing=True)
         )
+    # Сериализуем переразбор и решение администратора с новой правкой Telegram.
+    await session.refresh(
+        raw, attribute_names=["latest_version"], with_for_update={"key_share": True}
+    )
+    if version.version != raw.latest_version:
+        return await _replay_outcome(session, raw)
     if hint is None:
         binding = await topic_binding(session, raw.chat_id, raw.thread_id)
         hint = TOPIC_TO_KIND.get(binding.kind) if binding else None
 
     result = parse_message(version.text, raw.sent_at, settings.tz, topic_hint=hint)
-    # Ошибка в новой правке не должна стирать последнее пригодное расписание.
-    # Дейлики сохраняют прежнюю семантику отзыва, планы заменяем после успешного разбора.
-    dates = await retract_derived(session, raw, plans=False)
-    previous_parse = await session.scalar(
-        select(ParseResultRow).where(
-            ParseResultRow.message_version_id == version.id, ParseResultRow.is_latest
+    write = partial(
+        _interpret_result,
+        session,
+        raw,
+        version,
+        settings,
+        result,
+        identity,
+        actor,
+        schedule_assignee,
+        save_suggestion,
+    )
+    if result.schedule is not None:
+        return await write_plan_version(session, write)
+    return await write()
+
+
+async def _interpret_result(
+    session: AsyncSession,
+    raw: RawMessage,
+    version: RawMessageVersion,
+    settings: AppSettings,
+    result: ParseResult,
+    identity: TelegramIdentity | None,
+    actor: str,
+    schedule_assignee: Employee | None,
+    save_suggestion: bool,
+) -> IngestOutcome:
+    # Отзыв, переразбор и решение админа читают актуальный разбор под одним замком.
+    version_ids = select(RawMessageVersion.id).where(RawMessageVersion.raw_message_id == raw.id)
+    latest_rows = list(
+        await session.scalars(
+            select(ParseResultRow)
+            .where(ParseResultRow.message_version_id.in_(version_ids), ParseResultRow.is_latest)
+            .order_by(ParseResultRow.id.desc())
+            .execution_options(populate_existing=True)
+            .with_for_update(key_share=True)
         )
     )
-    await session.execute(
-        update(ParseResultRow)
-        .where(
-            ParseResultRow.message_version_id.in_(
-                select(RawMessageVersion.id).where(RawMessageVersion.raw_message_id == raw.id)
-            )
-        )
-        .values(is_latest=False)
+    previous_parse = next(
+        (row for row in latest_rows if row.message_version_id == version.id), None
     )
 
     outcome = IngestOutcome(kind=result.kind, raw_message_id=raw.id, issues=list(result.issues))
     if result.kind is MessageKind.UNKNOWN:
-        dates.extend(await retract_derived(session, raw))
+        for latest in latest_rows:
+            latest.is_latest = False
+        dates = await retract_derived(session, raw, keep_assigned_plans=True)
         row = _parse_row(version, result, None, unresolved=False, resolution=Resolution.IGNORED)
         session.add(row)
         await session.flush()
@@ -309,10 +362,46 @@ async def interpret(
             await events.notify(session, "inbox.changed", dates=[d.isoformat() for d in dates])
         return outcome
 
-    employee, extra, candidates = await _resolve_employee(session, result, identity)
+    # Для новой версии текста прежнее назначение не используется.
+    assigned = schedule_assignee
+    if (
+        assigned is None
+        and result.schedule is not None
+        and previous_parse is not None
+        and previous_parse.employee_id is not None
+        and previous_parse.resolution is not Resolution.IGNORED
+        and assigned_by_admin(previous_parse)
+    ):
+        assigned = await session.get(Employee, previous_parse.employee_id)
+
+    if assigned is not None and (not assigned.is_active or result.schedule is None):
+        assigned = None
+    employee: Employee | None
+    candidates: list[Employee]
+    if assigned is not None:
+        employee, candidates = assigned, []
+        extra = [Issue(SCHEDULE_ASSIGNMENT, Severity.INFO, "Сотрудника подтвердил администратор")]
+    else:
+        employee, extra, candidates = await _resolve_employee(
+            session, result, identity, save_suggestion=save_suggestion
+        )
     outcome.issues.extend(extra)
+    plan_version = None
     if employee is not None and result.schedule is not None:
         stated = version.edited_at or raw.sent_at
+        schedule = result.schedule
+        if _status(outcome.issues, has_data=True) is not ParseStatus.FAILED:
+            plan_version = await next_plan_version(session, employee.id, schedule.week_start)
+            # Если план появился после чтения номера версии, вставка встретит тот же номер.
+            # Повтор сделки заново проверит свежесть до изменений в инбоксе.
+            if assigned is not None and await _has_newer_plan(
+                session, employee.id, schedule.week_start, stated, version.id
+            ):
+                if schedule_assignee is not None:
+                    raise StaleScheduleAssignmentError(
+                        "На эту неделю уже есть более свежее расписание сотрудника"
+                    )
+                return await _replay_outcome(session, raw)
         late = await late_change(
             session, employee.id, result.schedule, version.id, stated, settings
         )
@@ -326,6 +415,8 @@ async def interpret(
     resolution = (
         Resolution.AUTO if status is ParseStatus.OK and not unresolved else Resolution.PENDING
     )
+    if assigned is not None and resolution is Resolution.AUTO:
+        resolution = Resolution.ACCEPTED
     if (
         previous_parse is not None
         and previous_parse.resolution in {Resolution.ACCEPTED, Resolution.FIXED}
@@ -344,6 +435,12 @@ async def interpret(
         issues=outcome.issues,
         status=status,
     )
+    if assigned is not None and resolution in {Resolution.ACCEPTED, Resolution.FIXED}:
+        row.resolved_at = (previous_parse.resolved_at if previous_parse else None) or clock.now()
+    # Ошибка в новой правке не стирает пригодное расписание. Дейлики отзываются как раньше.
+    dates = await retract_derived(session, raw, plans=False)
+    for latest in latest_rows:
+        latest.is_latest = False
     session.add(row)
     await session.flush()
     outcome.parse_result_id = row.id
@@ -352,16 +449,30 @@ async def interpret(
     if employee is not None:
         outcome.employee_id = employee.id
         outcome.employee_name = employee.short_name
-        from teamtime.services.departments import assign_from_chat
+        if not assigned_by_admin(row):
+            from teamtime.services.departments import assign_from_chat
 
-        await assign_from_chat(session, employee, raw.chat_id, row.id)
+            await assign_from_chat(session, employee, raw.chat_id, row.id)
 
     if employee is not None and status is not ParseStatus.FAILED:
         is_edit = version.version > 1 or version.edited_at is not None
         if result.schedule is not None:
-            dates.extend(await retract_derived(session, raw))
+            assert plan_version is not None
+            dates.extend(
+                await retract_derived(
+                    session, raw, keep_assigned_plans=True, schedule_employee_id=employee.id
+                )
+            )
             plan = await create_plan_version(
-                session, employee.id, result, version, row.id, raw.source, actor, edited=is_edit
+                session,
+                employee.id,
+                result,
+                version,
+                row.id,
+                raw.source,
+                actor,
+                plan_version=plan_version,
+                edited=is_edit,
             )
             dates.extend(d.date for d in plan.days)
         elif result.daily is not None:
@@ -374,7 +485,7 @@ async def interpret(
     outcome.dates = sorted(set(dates))
     await events.notify(
         session,
-        "message.ingested",
+        "inbox.changed" if assigned_by_admin(row) else "message.ingested",
         kind=result.kind.value,
         status=status.value,
         employee_id=outcome.employee_id,
@@ -384,6 +495,30 @@ async def interpret(
         parse_result_id=row.id,
     )
     return outcome
+
+
+async def _has_newer_plan(
+    session: AsyncSession,
+    employee_id: int,
+    week_start: date,
+    sent_at: datetime,
+    source_version_id: int,
+) -> bool:
+    plans = list(
+        await session.scalars(
+            select(SchedulePlan).where(
+                SchedulePlan.employee_id == employee_id,
+                SchedulePlan.week_start == week_start,
+                SchedulePlan.retracted_at.is_(None),
+            )
+        )
+    )
+    times = await message_times(session, plans)
+    return any(
+        (stated_at(plan, times) or plan.created_at, plan.source_version_id or 0)
+        > (sent_at, source_version_id)
+        for plan in plans
+    )
 
 
 async def late_change(
@@ -492,7 +627,11 @@ def _parse_row(
 
 
 async def _resolve_employee(
-    session: AsyncSession, result: ParseResult, identity: TelegramIdentity | None
+    session: AsyncSession,
+    result: ParseResult,
+    identity: TelegramIdentity | None,
+    *,
+    save_suggestion: bool,
 ) -> tuple[Employee | None, list[Issue], list[Employee]]:
     issues: list[Issue] = []
     linked = (
@@ -508,7 +647,7 @@ async def _resolve_employee(
         employee = await employee_by_person(session, person)
         if employee is not None:
             if linked is None:
-                if identity is not None:
+                if identity is not None and save_suggestion:
                     identity.suggested_employee_id = employee.id
                 issues.append(
                     Issue("identity_not_linked", Severity.WARNING,
@@ -557,7 +696,12 @@ async def _resolve_employee(
 
 
 async def retract_derived(
-    session: AsyncSession, raw: RawMessage, *, plans: bool = True
+    session: AsyncSession,
+    raw: RawMessage,
+    *,
+    plans: bool = True,
+    keep_assigned_plans: bool = False,
+    schedule_employee_id: int | None = None,
 ) -> list[date]:
     """Отозвать версии планов и дейликов, полученные из прошлых версий этого сообщения."""
     now = clock.now()
@@ -576,7 +720,21 @@ async def retract_derived(
         if plans
         else []
     )
+    assigned_parse_ids: set[int] = set()
+    if keep_assigned_plans:
+        other_plan_ids = {
+            plan.parse_result_id
+            for plan in plan_rows
+            if plan.employee_id != schedule_employee_id and plan.parse_result_id is not None
+        }
+        if other_plan_ids:
+            other_parses = await session.scalars(
+                select(ParseResultRow).where(ParseResultRow.id.in_(other_plan_ids))
+            )
+            assigned_parse_ids = {row.id for row in other_parses if assigned_by_admin(row)}
     for plan in plan_rows:
+        if plan.parse_result_id in assigned_parse_ids:
+            continue
         plan.retracted_at = now
         dates.extend(d.date for d in await plan.awaitable_attrs.days)
     dailies = await session.scalars(
@@ -593,6 +751,34 @@ async def next_version(session: AsyncSession, model: type[Any], *where: Any) -> 
     return (current or 0) + 1
 
 
+async def next_plan_version(session: AsyncSession, employee_id: int, week_start: date) -> int:
+    iso = week_start.isocalendar()
+    return await next_version(
+        session,
+        SchedulePlan,
+        SchedulePlan.employee_id == employee_id,
+        SchedulePlan.iso_year == iso.year,
+        SchedulePlan.iso_week == iso.week,
+    )
+
+
+async def write_plan_version[T](session: AsyncSession, write: Callable[[], Awaitable[T]]) -> T:
+    """Повторить запись плана, если другой источник занял тот же номер версии."""
+    for attempt in range(3):
+        try:
+            async with session.begin_nested():
+                return await write()
+        except IntegrityError as exc:
+            cause = exc.orig.__cause__ if exc.orig is not None else None
+            if (
+                not isinstance(cause, UniqueViolationError)
+                or cause.constraint_name != "employee_week_version"
+                or attempt == 2
+            ):
+                raise
+    raise AssertionError("Не удалось создать версию расписания")
+
+
 async def create_plan_version(
     session: AsyncSession,
     employee_id: int,
@@ -602,6 +788,7 @@ async def create_plan_version(
     source: Source,
     actor: str,
     *,
+    plan_version: int,
     edited: bool = False,
 ) -> SchedulePlan:
     s = result.schedule
@@ -613,13 +800,7 @@ async def create_plan_version(
         week_start=s.week_start,
         sprint_start=s.sprint_start,
         sprint_end=s.sprint_end,
-        version=await next_version(
-            session,
-            SchedulePlan,
-            SchedulePlan.employee_id == employee_id,
-            SchedulePlan.iso_year == s.iso_year,
-            SchedulePlan.iso_week == s.iso_week,
-        ),
+        version=plan_version,
         source=source,
         source_version_id=version.id if version else None,
         parse_result_id=parse_result_id,

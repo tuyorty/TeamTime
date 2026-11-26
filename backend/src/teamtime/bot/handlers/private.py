@@ -576,6 +576,7 @@ async def fix_plan_day(message: Message, session: AsyncSession, state: FSMContex
                 kind=PlanDayKind.OFF,
                 actor=actor(message.from_user),
                 reason="через бота",
+                fix_parse_id=row.id,
             )
         else:
             parsed = parse_interval_list(message.text)
@@ -590,11 +591,11 @@ async def fix_plan_day(message: Message, session: AsyncSession, state: FSMContex
                 intervals=[(p.interval.start, p.interval.end) for p in parsed],
                 actor=actor(message.from_user),
                 reason="через бота",
+                fix_parse_id=row.id,
             )
     except (manual.EditError, ValueError) as exc:
         await message.answer(f"⚠️ <b>Не удалось сохранить</b>\n\n{escape(str(exc))}")
         return
-    await manual.resolve_parse(session, row.id, Resolution.FIXED, actor=actor(message.from_user))
     await state.clear()
     await message.answer(
         f"✅ <b>Готово: план на {WEEKDAYS[weekday]} {day:%d.%m} обновлён</b>\n\n"
