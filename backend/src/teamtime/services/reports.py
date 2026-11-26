@@ -45,6 +45,7 @@ from teamtime.schemas import (
     FeedItem,
     IdentityOut,
     LateDay,
+    LatenessOverrideOut,
     MonthHistoryPoint,
     MonthOut,
     MonthRow,
@@ -161,6 +162,10 @@ def cell_out(cell: DayCell) -> DayCellOut:
         flags=[*r.flags, *(["plan_late_edit"] if cell.late_edit else [])],
         no_show=NoShowInfo.model_validate(cell.no_show) if cell.no_show else None,
         can_confirm_no_show=cell.can_confirm_no_show,
+        automatic_late_sec=cell.automatic_late_sec,
+        lateness_override=LatenessOverrideOut.model_validate(cell.lateness_override)
+        if cell.lateness_override
+        else None,
         source=SourceRef(
             plan_id=plan.id if plan and cell.plan_day else None,
             plan_version=plan.version if plan and cell.plan_day else None,

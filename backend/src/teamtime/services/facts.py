@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -21,6 +21,7 @@ from teamtime.calc.no_show import confirmed_shift_end
 from teamtime.core import clock
 from teamtime.db.models import (
     Daily,
+    DayLatenessOverride,
     DayNoShow,
     DayStatus,
     Employee,
@@ -51,6 +52,8 @@ class DayCell:
     """Последняя версия недели для задач; запрет поздней правки времени на задачи не влияет."""
     no_show: DayNoShow | None = None
     can_confirm_no_show: bool = False
+    automatic_late_sec: int | None = None
+    lateness_override: DayLatenessOverride | None = None
 
 
 def date_range(start: date, end: date) -> Iterator[date]:
@@ -401,6 +404,16 @@ async def load_cells(
             )
         )
     }
+    lateness_overrides = {
+        (row.employee_id, row.date): row
+        for row in await session.scalars(
+            select(DayLatenessOverride).where(
+                DayLatenessOverride.employee_id.in_(ids),
+                DayLatenessOverride.date.between(start, end),
+                DayLatenessOverride.retracted_at.is_(None),
+            )
+        )
+    }
 
     cells: dict[tuple[int, date], DayCell] = {}
     for emp in ids:
@@ -423,6 +436,14 @@ async def load_cells(
                 today,
                 confirmed_no_show_seconds=no_show.seconds if no_show else None,
             )
+            automatic_late_sec = result.late if no_show is None else None
+            lateness_override = lateness_overrides.get(key)
+            if automatic_late_sec is not None and lateness_override is not None:
+                flags = [flag for flag in result.flags if flag != "late"]
+                if lateness_override.minutes:
+                    flags.append("late")
+                flags.append("late_overridden")
+                result = replace(result, late=lateness_override.minutes * 60, flags=tuple(flags))
             no_show_end = confirmed_shift_end(result.plan)
             eligible = (
                 no_show is None
@@ -447,5 +468,7 @@ async def load_cells(
                 latest_plan=plans_by_week.get((emp, day - timedelta(days=day.weekday()))),
                 no_show=no_show,
                 can_confirm_no_show=bool(eligible),
+                automatic_late_sec=automatic_late_sec,
+                lateness_override=lateness_override,
             )
     return cells

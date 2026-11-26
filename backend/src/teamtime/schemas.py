@@ -159,6 +159,12 @@ class NoShowInfo(BaseModel):
     created_at: datetime
 
 
+class LatenessOverrideOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    minutes: int
+
+
 class DayCellOut(BaseModel):
     date: date
     state: DayState
@@ -177,6 +183,8 @@ class DayCellOut(BaseModel):
     source: SourceRef
     no_show: NoShowInfo | None = None
     can_confirm_no_show: bool = False
+    automatic_late_sec: int | None = None
+    lateness_override: LatenessOverrideOut | None = None
 
 
 # --- неделя --------------------------------------------------------------------------------

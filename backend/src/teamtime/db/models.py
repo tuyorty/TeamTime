@@ -657,6 +657,29 @@ class DayNoShow(Timestamped, Base):
     )
 
 
+class DayLatenessOverride(Timestamped, Base):
+    """Ручная поправка опоздания в итогах дня."""
+
+    __tablename__ = "day_lateness_overrides"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    employee_id: Mapped[int] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"))
+    date: Mapped[date] = mapped_column(Date)
+    minutes: Mapped[int] = mapped_column(Integer)
+    retracted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        CheckConstraint("minutes BETWEEN 0 AND 1440", name="minutes_range"),
+        Index(
+            "uq_day_lateness_overrides_active",
+            "employee_id",
+            "date",
+            unique=True,
+            postgresql_where=text("retracted_at IS NULL"),
+        ),
+    )
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
 
