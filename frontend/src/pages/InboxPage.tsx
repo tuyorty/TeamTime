@@ -20,8 +20,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { cn } from "@/lib/cn";
-import { dayMonth, hm, isoWeek, parseDate, relative } from "@/lib/format";
+import { dayMonth, hm, relative } from "@/lib/format";
 import { StatusRequestsPanel } from "./StatusRequests";
+import { AssignSchedule } from "./inbox/AssignSchedule";
 import { BulkDaily } from "./inbox/BulkDaily";
 import { useTeamSession } from "@/api/fund";
 import { FundInbox } from "./fund/FundInbox";
@@ -306,6 +307,9 @@ function InboxCard({ item }: { item: InboxItem }) {
   const [decision, setDecision] = useState<"approve" | "ignore" | null>(null);
   const [rawHistory, setRawHistory] = useState(false);
   const lateSchedule = p.kind === "schedule" && p.issues.some((issue) => issue.code === "late_change");
+  const foreignSchedule = p.kind === "schedule" && p.issues.some((issue) =>
+    issue.code === "posted_for_other" || issue.code === "schedule_person_mismatch",
+  );
   const text = m.versions.find((v) => v.id === p.message_version_id)?.text ?? m.versions.at(-1)!.text;
   const lineIssues = new Map<number, Issue[]>();
   for (const i of p.issues)
@@ -323,13 +327,9 @@ function InboxCard({ item }: { item: InboxItem }) {
   });
 
   const d = p.data as Record<string, unknown> | null;
-  const fixHref =
-    p.kind === "daily" && d && p.employee
-      ? (() => {
-          const w = isoWeek(parseDate(d.work_date as string));
-          return `/week/${w.year}/${w.week}?day=${d.work_date as string}&e=${p.employee.id}`;
-        })()
-      : null;
+  const fixHref = p.kind === "daily" && typeof d?.work_date === "string" && p.employee
+    ? `/admin/days?employee=${p.employee.id}&date=${d.work_date}&edit=fact`
+    : null;
 
   return (
     <li className="grid gap-4 rounded-lg border border-line bg-surface p-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -407,20 +407,21 @@ function InboxCard({ item }: { item: InboxItem }) {
             до отдельной отмены администратором.
           </p>
         ) : null}
-        {p.employee_unresolved ? <LinkIdentity item={item} /> : null}
+        {p.employee_unresolved && !foreignSchedule ? <LinkIdentity item={item} /> : null}
         {admin ? (
           <div className="mt-1 flex flex-wrap gap-2">
+            {foreignSchedule && p.resolution === "pending" && d ? <AssignSchedule item={item} /> : null}
             {fixHref ? (
               <Button asChild size="sm" variant="primary">
                 <Link
                   to={fixHref}
-                  title="Открыть этот день в таблице и вручную поправить время и e%. Правка пишется в аудит, а запись закрывается как исправленная."
+                  title="Открыть форму времени и эффективности. После сохранения запись закроется как исправленная."
                 >
-                  <Pencil /> Исправить в таблице
+                  <Pencil /> Исправить факт дня
                 </Link>
               </Button>
             ) : null}
-            {p.resolution === "pending" && d && !p.employee_unresolved ? (
+            {p.resolution === "pending" && d && !p.employee_unresolved && !foreignSchedule ? (
               <Button
                 size="sm"
                 title={
@@ -464,9 +465,11 @@ function InboxCard({ item }: { item: InboxItem }) {
               <RotateCw /> Переразобрать
             </Button>
             <p className="basis-full text-[12px] leading-snug text-ink-3">
-              {lateSchedule
+              {foreignSchedule
+                ? "«Принять за сотрудника» — подтвердить, кому принадлежит расписание из этого сообщения."
+                : lateSchedule
                 ? "«Одобрить новый план» — подтвердить эту версию с учётом показанного расчёта. «Игнорировать» — отклонить эту версию; прежний пригодный план сохранится."
-                : "«Исправить в таблице» — поправить цифры дня вручную. «Принять как есть» — подтвердить разбор и закрыть вопрос."}{" "}
+                : "«Принять как есть» — подтвердить разбор и закрыть вопрос."}{" "}
               «Переразобрать» — прочитать сообщение заново, если бот обновился или в справочнике появился
               сотрудник.
             </p>

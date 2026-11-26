@@ -3,7 +3,7 @@ import { Fragment, useState } from "react";
 import { DEPARTMENTS, departmentOf } from "@/lib/departments";
 import { DepartmentFilter } from "@/components/domain/DepartmentFilter";
 import { useDepartmentFilter } from "@/lib/departments";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { useMeta, usePlans } from "@/api/queries";
 import type { PlanDay, PlanRow, PlanVersion } from "@/api/types";
@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { cn } from "@/lib/cn";
 import {
   WEEKDAYS_SHORT,
@@ -45,6 +46,7 @@ const SOURCE = {
 } as const;
 
 export default function PlansPage() {
+  const admin = useIsAdmin();
   const department = useDepartmentFilter();
   const params = useParams();
   const navigate = useNavigate();
@@ -177,7 +179,15 @@ export default function PlansPage() {
                           )}
                           title={p?.kind === "note" ? dayText(p) : undefined}
                         >
-                          {dayText(p)}
+                          {admin ? (
+                            <Link
+                              to={`/admin/days?employee=${r.employee.id}&date=${d}&edit=plan`}
+                              aria-label={`Править план ${r.employee.short_name} за ${dayMonthShort(d)}`}
+                              className="block truncate rounded px-1 -mx-1 hover:bg-accent-soft hover:text-accent-ink"
+                            >
+                              {dayText(p)}
+                            </Link>
+                          ) : dayText(p)}
                         </td>
                       );
                     })}

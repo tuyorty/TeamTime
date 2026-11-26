@@ -502,6 +502,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/inbox/{parse_id}/assign-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Подтвердить адресата расписания при несовпадении ФИО */
+        post: operations["assign_schedule_api_v1_admin_inbox__parse_id__assign_schedule_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/inbox/{parse_id}/resolve": {
         parameters: {
             query?: never;
@@ -1578,6 +1595,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/days/{employee_id}/{day}/lateness": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Изменить или восстановить опоздание за день */
+        put: operations["update_lateness_api_v1_admin_days__employee_id___day__lateness_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/days/{employee_id}/{day}/no-show": {
         parameters: {
             query?: never;
@@ -1884,6 +1918,13 @@ export interface components {
             default_norm_hours: number;
             penalty?: components["schemas"]["PenaltySettings"];
             bot?: components["schemas"]["BotSettings"];
+        };
+        /** AssignScheduleIn */
+        AssignScheduleIn: {
+            /** Employee Id */
+            employee_id: number;
+            /** Reason */
+            reason: string;
         };
         /** AuditOut */
         AuditOut: {
@@ -2312,6 +2353,9 @@ export interface components {
              * @default false
              */
             can_confirm_no_show: boolean;
+            /** Automatic Late Sec */
+            automatic_late_sec?: number | null;
+            lateness_override?: components["schemas"]["LatenessOverrideOut"] | null;
         };
         /**
          * DayState
@@ -2878,6 +2922,22 @@ export interface components {
              * @default false
              */
             no_show: boolean;
+        };
+        /** LatenessInput */
+        LatenessInput: {
+            /** Minutes */
+            minutes: number | null;
+            /** Expected Id */
+            expected_id: number | null;
+            /** Reason */
+            reason: string;
+        };
+        /** LatenessOverrideOut */
+        LatenessOverrideOut: {
+            /** Id */
+            id: number;
+            /** Minutes */
+            minutes: number;
         };
         /** LinkIn */
         LinkIn: {
@@ -5432,6 +5492,43 @@ export interface operations {
             };
         };
     };
+    assign_schedule_api_v1_admin_inbox__parse_id__assign_schedule_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-requested-with"?: string | null;
+            };
+            path: {
+                parse_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AssignScheduleIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     resolve_api_v1_admin_inbox__parse_id__resolve_post: {
         parameters: {
             query?: never;
@@ -7669,6 +7766,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_lateness_api_v1_admin_days__employee_id___day__lateness_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-requested-with"?: string | null;
+            };
+            path: {
+                employee_id: number;
+                day: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LatenessInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkOut"];
                 };
             };
             /** @description Validation Error */

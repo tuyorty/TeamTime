@@ -78,7 +78,7 @@ export function DayStrip({
           style={{ left: x(a), width: w(a, b), marginLeft: i > 0 ? 1 : 0 }}
         />
       ))}
-      {cell.late_sec && lateFrom !== undefined && lateTo !== undefined ? (
+      {cell.late_sec && !cell.flags.includes("late_overridden") && lateFrom !== undefined && lateTo !== undefined ? (
         <div className="absolute inset-y-0 rounded-l-[3px] bg-late" style={{ left: x(lateFrom), width: w(lateFrom, lateTo) }} />
       ) : null}
       {cell.early_leave_sec && earlyFrom !== undefined && earlyTo !== undefined ? (

@@ -70,6 +70,13 @@ export function EmployeeProfile({ data }: { data: EmployeeDetail }) {
           {meta?.today ? <EmployeeCalculator key={employee.id} data={data} today={meta.today} day={row?.cell} /> : null}
           {meta?.is_admin ? (
             <Button asChild size="sm">
+              <Link to={`/admin/days?employee=${employee.id}`}>
+                <CalendarDays /> Правка дня
+              </Link>
+            </Button>
+          ) : null}
+          {meta?.is_admin ? (
+            <Button asChild size="sm">
               <Link to={`/admin/employees?edit=${employee.id}`}>
                 <Pencil /> Редактировать профиль
               </Link>

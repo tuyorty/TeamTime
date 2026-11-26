@@ -3,13 +3,14 @@ import { useState } from "react";
 import { Link } from "react-router";
 
 import { api } from "@/api/client";
-import { useAdminMutation } from "@/api/queries";
+import { useAdminMutation, useEmployee } from "@/api/queries";
 import type { DayCell, EmployeeBrief, StatusKind } from "@/api/types";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 import { clock, hm, humanDay, span } from "@/lib/format";
 import { formatIntervals, parseIntervals, totalSeconds } from "@/lib/intervals";
@@ -18,6 +19,7 @@ import { Avatar } from "./Avatar";
 import { axisFor } from "@/lib/axis";
 
 import { AxisTicks, DayStrip } from "./DayStrip";
+import { EmptyState, ErrorState } from "./feedback";
 import { NoShowAction } from "./NoShowAction";
 import { SourceMessage } from "./SourceMessage";
 import { DEVIATION, STATUS } from "./states";
@@ -27,7 +29,12 @@ export interface DayRef {
   cell: DayCell;
 }
 
-export function DayDetailSheet({ value, onClose }: { value: DayRef | null; onClose: () => void }) {
+type DayEdit = "fact" | "plan" | "status" | "late";
+
+export function DayDetailSheet({ value, onClose, live = false }: {
+  value: DayRef | null; onClose: () => void; live?: boolean;
+}) {
+  const admin = useIsAdmin();
   return (
     <Sheet open={!!value} onOpenChange={(o) => !o && onClose()}>
       {value ? (
@@ -40,11 +47,23 @@ export function DayDetailSheet({ value, onClose }: { value: DayRef | null; onClo
           }
           subtitle={humanDay(value.cell.date)}
         >
-          <DayDetail employee={value.employee} cell={value.cell} />
+          {admin && !live ? (
+            <EditableDay key={`${value.employee.id}/${value.cell.date}`} employee={value.employee} date={value.cell.date} />
+          ) : <DayDetail employee={value.employee} cell={value.cell} />}
         </SheetContent>
       ) : null}
     </Sheet>
   );
+}
+
+/** Карточки, открытые из снимка отчёта, перечитывают день после правки. */
+function EditableDay({ employee, date }: { employee: EmployeeBrief; date: string }) {
+  const { data, error, refetch, isFetching } = useEmployee(employee.id, date, date);
+  if (error) return <ErrorState error={error} onRetry={() => void refetch()} />;
+  if (!data) return <Skeleton className="h-64" aria-label="Загружается рабочий день" />;
+  const cell = data.days.find((item) => item.date === date);
+  if (!cell || data.employee.id !== employee.id) return <EmptyState title="День не найден" />;
+  return <DayDetail employee={employee} cell={cell} refreshing={isFetching} />;
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -56,9 +75,11 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-export function DayDetail({ employee, cell }: { employee: EmployeeBrief; cell: DayCell }) {
+export function DayDetail({ employee, cell, initialEditing = null, refreshing = false }: {
+  employee: EmployeeBrief; cell: DayCell; initialEditing?: DayEdit | null; refreshing?: boolean;
+}) {
   const admin = useIsAdmin();
-  const [editing, setEditing] = useState<null | "fact" | "plan" | "status">(null);
+  const [editing, setEditing] = useState<DayEdit | null>(initialEditing);
   const axis = axisFor([cell]);
   const f = cell.fact;
   const p = cell.plan;
@@ -143,6 +164,13 @@ export function DayDetail({ employee, cell }: { employee: EmployeeBrief; cell: D
             {cell.status_note ? <span className="ml-2 text-ink-2">{cell.status_note}</span> : null}
           </Row>
         ) : null}
+        {cell.lateness_override ? (
+          <Row label="Опоздание">
+            {cell.flags.includes("late_overridden")
+              ? `${cell.lateness_override.minutes} мин · исправлено администратором`
+              : "Ручная правка сейчас не применяется"}
+          </Row>
+        ) : null}
       </dl>
 
       <Deviations cell={cell} />
@@ -165,9 +193,9 @@ export function DayDetail({ employee, cell }: { employee: EmployeeBrief; cell: D
             <Pencil className="size-4 text-ink-3" />
             <span className="text-[13px] font-semibold">Правка</span>
             <div className="ml-auto flex flex-wrap gap-1">
-              {(["fact", "plan", "status"] as const).map((k) => (
-                <Button key={k} size="sm" variant={editing === k ? "primary" : "secondary"} onClick={() => setEditing(editing === k ? null : k)}>
-                  {{ fact: "Факт", plan: "План", status: "Статус" }[k]}
+              {(["fact", "plan", "status", "late"] as const).map((k) => (
+                <Button key={k} size="sm" variant={editing === k ? "primary" : "secondary"} disabled={refreshing && editing !== k} onClick={() => setEditing(editing === k ? null : k)}>
+                  {{ fact: "Факт", plan: "План", status: "Статус", late: "Опоздание" }[k]}
                 </Button>
               ))}
             </div>
@@ -175,6 +203,7 @@ export function DayDetail({ employee, cell }: { employee: EmployeeBrief; cell: D
           {editing === "fact" ? <FactForm employee={employee} cell={cell} onDone={() => setEditing(null)} /> : null}
           {editing === "plan" ? <PlanForm employee={employee} cell={cell} onDone={() => setEditing(null)} /> : null}
           {editing === "status" ? <StatusForm employee={employee} cell={cell} onDone={() => setEditing(null)} /> : null}
+          {editing === "late" ? <LatenessForm employee={employee} cell={cell} onDone={() => setEditing(null)} /> : null}
           {!editing ? (
             <p className="text-[12px] text-ink-3">
               Правка создаёт новую версию, исходное сообщение не меняется. Всё пишется в журнал.
@@ -234,6 +263,58 @@ function Reason({ value, onChange }: { value: string; onChange: (v: string) => v
 
 function path(employee: EmployeeBrief, cell: DayCell, what: string) {
   return `/admin/days/${employee.id}/${cell.date}/${what}`;
+}
+
+function LatenessForm({ employee, cell, onDone }: { employee: EmployeeBrief; cell: DayCell; onDone: () => void }) {
+  const current = cell.lateness_override;
+  const automatic = cell.automatic_late_sec;
+  const canSet = automatic != null && !cell.no_show;
+  const [minutes, setMinutes] = useState(String(current?.minutes ?? Math.round((automatic ?? 0) / 60)));
+  const [reason, setReason] = useState("");
+  const [expectedId] = useState(current?.id ?? null);
+  const save = useAdminMutation(
+    (value: number | null) => api.put(path(employee, cell, "lateness"), {
+      minutes: value,
+      reason: reason.trim(),
+      expected_id: expectedId,
+    }),
+    { success: "Опоздание пересчитано" },
+  );
+  const validMinutes = /^\d+$/.test(minutes) && Number(minutes) <= 1440;
+  const validReason = reason.trim().length >= 3 && reason.trim().length <= 1000;
+
+  return (
+    <form className="grid gap-3" onSubmit={(event) => {
+      event.preventDefault();
+      if (canSet && validMinutes && validReason && !save.isPending) save.mutate(Number(minutes), { onSuccess: onDone });
+    }}>
+      <p className="text-[12px] text-ink-2">
+        {cell.no_show
+          ? "На день оформлен невыход. Его учёт меняется отдельно."
+          : automatic == null
+            ? "Для правки опоздания нужен рабочий план и факт за этот день."
+            : `По плану и факту: ${hm(automatic)}. Ручные минуты заменят это значение в расчёте месячного штрафа.`}
+      </p>
+      {canSet ? (
+        <Field label="Опоздание, мин" hint="Укажите 0, если опоздание следует исключить.">
+          <Input value={minutes} inputMode="numeric" onChange={(event) => setMinutes(event.target.value)} />
+        </Field>
+      ) : null}
+      {canSet || current ? <Reason value={reason} onChange={setReason} /> : null}
+      <div className="flex flex-wrap justify-end gap-2">
+        {current ? (
+          <Button disabled={!validReason || save.isPending} onClick={() => save.mutate(null, { onSuccess: onDone })}>
+            Вернуть авторасчёт
+          </Button>
+        ) : null}
+        {canSet ? (
+          <Button type="submit" variant="primary" disabled={!validMinutes || !validReason || save.isPending}>
+            Сохранить опоздание
+          </Button>
+        ) : null}
+      </div>
+    </form>
+  );
 }
 
 function FactForm({ employee, cell, onDone }: { employee: EmployeeBrief; cell: DayCell; onDone: () => void }) {

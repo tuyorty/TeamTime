@@ -18,6 +18,8 @@ const ACTIONS: Record<string, string> = {
   "status.clear": "Статус снят",
   "no_show.confirmed": "Невыход подтверждён",
   "no_show.cancelled": "Невыход отменён",
+  "lateness.set": "Опоздание исправлено",
+  "lateness.clear": "Восстановлен авторасчёт опоздания",
   "employee.create": "Сотрудник добавлен",
   "employee.update": "Сотрудник изменён",
   "identity.link": "Привязка Telegram",
@@ -29,6 +31,7 @@ const ACTIONS: Record<string, string> = {
   "inbox.ignored": "Инбокс: игнорировать",
   "inbox.fixed": "Инбокс: исправлено",
   "inbox.pending": "Инбокс: возвращено",
+  "inbox.schedule_assign": "Расписание принято за сотрудника",
 };
 
 function actor(a: string): string {

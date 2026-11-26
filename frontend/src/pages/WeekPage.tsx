@@ -292,7 +292,7 @@ export default function WeekPage() {
       )}
 
       {data ? <WeekPulse data={data} /> : null}
-      <DayDetailSheet value={selectedRef} onClose={close} />
+      <DayDetailSheet value={selectedRef} onClose={close} live />
     </div>
   );
 }

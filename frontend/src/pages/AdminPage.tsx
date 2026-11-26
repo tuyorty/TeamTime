@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 
 import { AuditTab } from "./admin/AuditTab";
+import { DaysTab } from "./admin/DaysTab";
 import { EmployeesTab } from "./admin/EmployeesTab";
 import { ImportTab } from "./admin/ImportTab";
 import { SettingsTab } from "./admin/SettingsTab";
@@ -16,6 +17,7 @@ import { SystemTab } from "./admin/SystemTab";
 
 const TABS = [
   { value: "employees", label: "Сотрудники", admin: true },
+  { value: "days", label: "Правка дня", admin: true },
   { value: "telegram", label: "Telegram", admin: true },
   { value: "settings", label: "Настройки", admin: true },
   { value: "system", label: "Состояние системы", admin: true },
@@ -32,7 +34,7 @@ export default function AdminPage() {
     <div className="grid min-w-0 grid-cols-1 gap-5">
       <PageHeader
         title="Админка"
-        subtitle="Справочник, привязки Telegram, настройки расчётов, импорт истории и журнал правок"
+        subtitle="Сотрудники, правки дней, привязки Telegram, настройки, импорт и журнал правок"
       />
       <Tabs value={tab} onValueChange={(v) => navigate(`/admin/${v}`)}>
         <TabsList className="max-w-full overflow-x-auto">
@@ -51,6 +53,8 @@ export default function AdminPage() {
               </EmptyState>
             ) : t.value === "employees" ? (
               <EmployeesTab />
+            ) : t.value === "days" ? (
+              <DaysTab />
             ) : t.value === "telegram" ? (
               <TelegramTab />
             ) : t.value === "settings" ? (
