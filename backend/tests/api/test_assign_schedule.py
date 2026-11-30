@@ -69,6 +69,49 @@ async def test_assign_schedule_for_named_employee_keeps_telegram_binding(client,
         assert [task.text for task in plan.tasks] == ["задача один", "задача два"]
 
 
+async def test_assigned_schedule_does_not_count_as_recipient_chat_activity(admin, maker):
+    async with maker() as session:
+        await f.forum(session)
+        owner = await f.employee(session, tg_id=501)
+        await f.employee(session, "Петров П.П.", tg_id=502)
+        colleague = await f.employee(session, "Сидоров С.С.", tg_id=503)
+        assignments = []
+        for recipient in (owner, colleague):
+            blocked = await ingest(
+                session,
+                f.message(
+                    f.schedule_text(recipient.short_name), author=502, thread=f.SCHEDULE_THREAD
+                ),
+            )
+            assignments.append((recipient.id, blocked.parse_result_id))
+        await session.commit()
+
+    for employee_id, parse_id in assignments:
+        response = await admin.post(
+            f"/admin/inbox/{parse_id}/assign-schedule",
+            json={"employee_id": employee_id, "reason": "Подтвердили адресата"},
+            headers=ADMIN_HEADERS,
+        )
+        assert response.status_code == 200, response.text
+
+    path = f"/admin/chats/{f.CHAT}/department"
+    response = await admin.put(path, json={"department": "laboratory"}, headers=ADMIN_HEADERS)
+    assert response.status_code == 200, response.text
+    assert response.json()["detail"].endswith("Изменено сотрудников: 0")
+
+    async with maker() as session:
+        await ingest(session, f.message(f.daily_text(), author=503))
+        await session.commit()
+
+    departments = {e["id"]: e["department"] for e in (await admin.get("/employees")).json()}
+    assert departments[owner.id] == "software"
+    assert departments[colleague.id] == "laboratory"
+
+    response = await admin.put(path, json={"department": "software"}, headers=ADMIN_HEADERS)
+    assert response.status_code == 200, response.text
+    assert response.json()["detail"].endswith("Изменено сотрудников: 1")
+
+
 async def test_assignment_keeps_late_change_for_review_after_reparse(admin, maker):
     async with maker() as session:
         await f.forum(session)

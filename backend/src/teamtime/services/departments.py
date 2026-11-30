@@ -5,6 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from teamtime.db.models import BotChat, Employee, ParseResultRow, RawMessage, RawMessageVersion
 from teamtime.services import audit, events
+from teamtime.services.ingest import SCHEDULE_ASSIGNMENT
+
+_OWN_MESSAGE = ~ParseResultRow.issues.contains([{"code": SCHEDULE_ASSIGNMENT}])
 
 
 async def assign_from_chat(
@@ -18,7 +21,11 @@ async def assign_from_chat(
             select(ParseResultRow.id)
             .join(RawMessageVersion, ParseResultRow.message_version_id == RawMessageVersion.id)
             .join(RawMessage, RawMessageVersion.raw_message_id == RawMessage.id)
-            .where(ParseResultRow.employee_id == employee.id, ParseResultRow.id != parse_id)
+            .where(
+                ParseResultRow.employee_id == employee.id,
+                ParseResultRow.id != parse_id,
+                _OWN_MESSAGE,
+            )
             .limit(1)
         )
         if has_other is None:
@@ -41,6 +48,7 @@ async def set_chat_department(
                     RawMessage.chat_id == chat.chat_id,
                     ParseResultRow.is_latest,
                     ParseResultRow.employee_id.is_not(None),
+                    _OWN_MESSAGE,
                 )
                 .distinct()
             )
