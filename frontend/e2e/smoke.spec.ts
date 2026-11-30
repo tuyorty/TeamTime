@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { Today } from "../src/api/types";
+import { isoWeek, parseDate, shiftMonth, shiftWeek } from "../src/lib/format";
 import { avatarFixture, lateScheduleExample } from "./fixtures";
 
 /** Ключевые сценарии на демо-данных. Ожидания не завязаны на конкретные случайные числа. */
@@ -356,7 +357,13 @@ test("неделя: матрица, панель дня и исходное со
 });
 
 test("факты недели и месяца: записи ведут к исходному дню", async ({ page }) => {
-  await page.goto("/week");
+  const meta = await (await page.request.get("/api/v1/meta")).json();
+  const today = parseDate(meta.today);
+  const currentWeek = isoWeek(today);
+  const previousWeek = shiftWeek(currentWeek.year, currentWeek.week, -1);
+  const previousMonth = shiftMonth(today.getFullYear(), today.getMonth() + 1, -1);
+  // В начале текущей недели или месяца ещё может не быть дейликов.
+  await page.goto(`/week/${previousWeek.year}/${previousWeek.week}`);
   await page.getByRole("button", { name: "Факты недели", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("heading", { name: "Самое раннее начало", exact: true })).toBeVisible();
@@ -366,7 +373,7 @@ test("факты недели и месяца: записи ведут к исх
   await expect(page.getByRole("dialog")).toBeVisible();
   await expect(page.getByRole("region", { name: "Дейлик", exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.goto("/month");
+  await page.goto(`/month/${previousMonth.year}/${previousMonth.month}`);
   await page.getByRole("button", { name: "Факты месяца", exact: true }).click();
   await expect(
     page.getByRole("dialog").getByRole("heading", { name: "Самый насыщенный день команды", exact: true }),
