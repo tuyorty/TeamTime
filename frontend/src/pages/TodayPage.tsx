@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Segmented } from "@/components/ui/segmented";
 import { axisFor } from "@/lib/axis";
 import { cn } from "@/lib/cn";
+import { dayHours, isCreditedTrip } from "@/lib/day-hours";
 import { compareEmployeeRows } from "@/lib/employees";
 import {
   WEEKDAYS_LONG,
@@ -391,8 +392,13 @@ function TeamRow({
               />
             </>
           ) : (
-            <span className="flex min-h-8 items-center rounded-md bg-surface-2/60 px-2 text-[12px] text-ink-2">
-              {row.presence === "off"
+            <span className="flex min-h-8 flex-wrap items-center gap-x-2 rounded-md bg-surface-2/60 px-2 text-[12px] text-ink-2">
+              {isCreditedTrip(row.cell) ? (
+                <>
+                  <span className="font-medium tnum">В зачёт {clock(dayHours(row.cell).result)} · 100%</span>
+                  {row.cell.status_note ? <span className="text-ink-3">{row.cell.status_note}</span> : null}
+                </>
+              ) : row.presence === "off"
                 ? "В этот день не работает"
                 : row.cell.status_note || row.cell.plan?.note || presenceText(row)}
             </span>

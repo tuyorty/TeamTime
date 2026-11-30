@@ -13,6 +13,7 @@ import { Input, Select } from "@/components/ui/field";
 import { Panel } from "@/components/ui/panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
+import { dayHours, isCreditedTrip } from "@/lib/day-hours";
 import {
   WEEKDAYS_SHORT,
   count,
@@ -260,12 +261,12 @@ function MonthStrip({ data }: { data: EmployeeDetail }) {
         {
           label: "Часы(+)",
           value: hm(s.worked_sec),
-          hint: `${count(s.days_worked, ["день", "дня", "дней"])} с дейликом`,
+          hint: "По дейликам и командировкам",
         },
         {
           label: "Часы(e%)",
           value: hm(s.result_sec),
-          hint: s.days_without_efficiency ? `без e%: ${s.days_without_efficiency}` : "по дейликам",
+          hint: s.days_without_efficiency ? `без e%: ${s.days_without_efficiency}` : "в зачёт до штрафа",
         },
         {
           label: "Опоздания(−)",
@@ -304,9 +305,9 @@ function PeriodStrip({ data }: { data: EmployeeDetail }) {
         {
           label: "Отработано за период",
           value: hm(stats.worked_sec),
-          hint: count(stats.days_worked, ["день с дейликом", "дня с дейликом", "дней с дейликом"]),
+          hint: "По дейликам и командировкам",
         },
-        { label: "С учётом эффективности", value: hm(stats.result_sec), hint: "По сохранённым дейликам" },
+        { label: "С учётом эффективности", value: hm(stats.result_sec), hint: "В зачёт до штрафа" },
         {
           label: "Опоздания",
           value: hm(stats.late_sec),
@@ -390,7 +391,9 @@ function RecentDays({
             </tr>
           </thead>
           <tbody>
-            {days.map((d) => (
+            {days.map((d) => {
+              const hours = dayHours(d);
+              return (
               <tr
                 key={d.date}
                 className="cursor-pointer border-b border-line last:border-b-0 hover:bg-surface-2/50"
@@ -413,7 +416,9 @@ function RecentDays({
                   )}
                 </td>
                 <td className="px-3 py-2 tnum">
-                  {d.fact
+                  {isCreditedTrip(d)
+                    ? "Командировка"
+                    : d.fact
                     ? d.fact.intervals.map(([a, b]) => `${hm(a)}–${hm(b)}`).join("; ")
                     : d.flags.includes("no_show_confirmed")
                       ? "Невыход подтверждён"
@@ -423,12 +428,10 @@ function RecentDays({
                         ? "нет дейлика"
                         : "—"}
                 </td>
-                <td className="px-3 py-2 text-right tnum">{d.fact ? hm(d.fact.worked_sec) : "—"}</td>
-                <td className="px-3 py-2 text-right tnum">{d.fact?.efficiency ?? "—"}</td>
+                <td className="px-3 py-2 text-right tnum">{hm(hours.worked)}</td>
+                <td className="px-3 py-2 text-right tnum">{hours.efficiency ?? "—"}</td>
                 <td className="px-3 py-2 text-right font-medium tnum">
-                  {d.fact?.result_sec !== null && d.fact?.result_sec !== undefined
-                    ? hm(d.fact.result_sec)
-                    : "—"}
+                  {hm(hours.result)}
                 </td>
                 <td className="px-4 py-2">
                   <span className="flex flex-wrap gap-1">
@@ -442,7 +445,8 @@ function RecentDays({
                   </span>
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       </div>

@@ -2,7 +2,7 @@ import { calculateDay, calculateMonth, calculateTarget, parseDuration, serialize
 
 const HOUR = 3600;
 const terms: MonthTerms = {
-  contractNormSec: 160 * HOUR, normSec: 160 * HOUR,
+  fixedSalary: 80_000, normSec: 160 * HOUR,
   hourlyRate: "500", projectBonuses: "0", penaltySec: 0,
 };
 
@@ -95,7 +95,7 @@ describe("месяц по правилам обычных финансов", () 
     expect(result.totalPay).toBe(80_000);
   });
 
-  it("считает переработку после эффективности и штрафа, а оклад — по полной норме", () => {
+  it("считает переработку после эффективности и штрафа и прибавляет фиксированный оклад", () => {
     const result = value(calculateMonth({
       ...terms, normSec: 128 * HOUR, workedSec: 200 * HOUR,
       efficiencyPercent: 90, penaltySec: 10 * HOUR, projectBonuses: "5000",
@@ -113,7 +113,7 @@ describe("месяц по правилам обычных финансов", () 
     expect(negative.creditedSec).toBe(-1.5 * HOUR);
     expect(negative.overtimePay).toBe(0);
     expect(negative.totalPay).toBe(80_000);
-    const cents = value(calculateMonth({ ...terms, contractNormSec: HOUR, normSec: HOUR, hourlyRate: ".005",
+    const cents = value(calculateMonth({ ...terms, fixedSalary: ".005", normSec: HOUR, hourlyRate: ".005",
       workedSec: 2 * HOUR, efficiencyPercent: 100 }));
     expect(cents.salary).toBe(0.01);
     expect(cents.overtimePay).toBe(0.01);
@@ -175,9 +175,10 @@ describe("целевая сумма за месяц", () => {
 
   it("объясняет невозможность набрать сумму часами при нулевой ставке или эффективности", () => {
     const noRate = value(calculateTarget({ ...terms, hourlyRate: 0, projectBonuses: 1000,
-      targetAmount: 2000, currentEffectiveSec: 200 * HOUR, efficiencyPercent: 100 }));
+      targetAmount: 90_000, currentEffectiveSec: 200 * HOUR, efficiencyPercent: 100 }));
     expect(noRate.unreachable).toBe("zero_rate");
     expect(noRate.additionalWorkedSec).toBeNull();
+    expect(noRate.current.totalPay).toBe(81_000);
     const noEfficiency = value(calculateTarget({ ...terms, targetAmount: 100_000, currentEffectiveSec: 100 * HOUR, efficiencyPercent: 0 }));
     expect(noEfficiency.unreachable).toBe("zero_efficiency");
     expect(noEfficiency.additionalEffectiveSec).toBe(100 * HOUR);
@@ -189,7 +190,7 @@ describe("целевая сумма за месяц", () => {
     for (const patch of [
       { targetAmount: -1 }, { targetAmount: "" }, { hourlyRate: "NaN" }, { hourlyRate: -1 },
       { currentEffectiveSec: Number.NaN }, { efficiencyPercent: 101 }, { efficiencyPercent: -1 },
-      { penaltySec: -1 }, { normSec: 200 * HOUR }, { projectBonuses: -5 },
+      { penaltySec: -1 }, { normSec: -1 }, { fixedSalary: -10 }, { projectBonuses: -5 },
     ]) expect(calculateTarget({ ...input, ...patch }).ok).toBe(false);
   });
 });

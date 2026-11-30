@@ -803,7 +803,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Сохранённые версии правил, норм и ставок */
+        /** Сохранённые правила и условия оплаты */
         get: operations["calculation_history_api_v1_admin_calculation_history_get"];
         put?: never;
         post?: never;
@@ -2334,6 +2334,16 @@ export interface components {
             plan: components["schemas"]["PlanOut"] | null;
             fact: components["schemas"]["FactOut"] | null;
             /**
+             * Worked Sec
+             * @description Часы в зачёт за день
+             */
+            worked_sec?: number | null;
+            /**
+             * Result Sec
+             * @description Часы в зачёт с учётом эффективности
+             */
+            result_sec?: number | null;
+            /**
              * Late Sec
              * @description Опоздание или часы подтверждённого невыхода; None — не применимо
              */
@@ -2638,6 +2648,11 @@ export interface components {
              */
             hourly_rate: number | string;
             /**
+             * Fixed Salary
+             * @description Фиксированный оклад в рублях
+             */
+            fixed_salary?: number | string | null;
+            /**
              * Color
              * @default
              */
@@ -2680,6 +2695,8 @@ export interface components {
             monthly_norm_minutes: number;
             /** Hourly Rate */
             hourly_rate: string;
+            /** Fixed Salary */
+            fixed_salary?: string | null;
             /** Match Key */
             match_key: string;
             /** Phone */
@@ -3204,14 +3221,25 @@ export interface components {
             total_sec: number;
             /**
              * Norm Sec
-             * @description Норма с учётом отпуска и командировок
+             * @description Норма с учётом отпуска
              */
             norm_sec: number;
             /**
              * Contract Norm Sec
-             * @description Полная договорная норма для оклада
+             * @description Договорная норма сотрудника
              */
             contract_norm_sec: number;
+            /**
+             * Base Norm Sec
+             * @description Норма месяца до вычета отпуска
+             */
+            base_norm_sec?: number | null;
+            /**
+             * Norm Basis
+             * @default contract
+             * @enum {string}
+             */
+            norm_basis: "production_calendar" | "contract";
             /** Norm Reduction Sec */
             norm_reduction_sec: number;
             /** Norm Working Days */

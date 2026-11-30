@@ -62,7 +62,7 @@ export function SummaryTab({ data, rows }: { data: Month; rows: MonthRow[] }) {
                   <td className={cn(td, "text-right text-[14px] font-semibold")}>{s.calculation_ready === false ? "Нужны данные" : hm(s.total_sec)}</td>
                   <td className={cn(td, "text-right text-ink-2")}>
                     {s.calculation_ready === false ? "—" : hm(s.norm_sec)}
-                    {s.norm_excluded_days > 0 ? <div className="text-[11px] text-ink-3" title={`Договорная норма ${hm(s.contract_norm_sec)}. Исключено ${s.norm_excluded_days} из ${s.norm_working_days} рабочих дней.`}>−{hm(s.norm_reduction_sec)}</div> : null}
+                    {s.norm_excluded_days > 0 ? <div className="text-[11px] text-ink-3" title={`Норма до отпуска ${hm(s.base_norm_sec ?? s.contract_norm_sec)}. Рабочих дней отпуска: ${s.norm_excluded_days} из ${s.norm_working_days}.`}>−{hm(s.norm_reduction_sec)}</div> : null}
                   </td>
                   <td className="px-3 py-2.5">
                     <div className="flex items-center gap-3">
@@ -97,7 +97,7 @@ export function SummaryTab({ data, rows }: { data: Month; rows: MonthRow[] }) {
       <p className="text-[12px] text-ink-3">
         {data.rows.some(r => r.summary.fund_model) ? <>Итого — эффективные часы за вычетом месячного штрафа. Отпуск и больничный уменьшают норму по подтверждённому календарю. Согласованный день командировки добавляет 8 часов. Неподтверждённый пропуск не штрафуется автоматически.</> : <>
         Итого = Часы(e%) − Опоздания(−). Опоздания(−) — штраф по прогрессивной шкале от суммы опозданий за
-        месяц (вкладка «Опоздания»). Отпуск и командировки уменьшают норму пропорционально рабочим дням месяца по календарю xTime. Оклад сохраняется. Часы командировок исключены из зачёта. Риска на полосе —
+        месяц (вкладка «Опоздания»). Норма на графике 8 или 4 часа зависит от производственного календаря. Отпуск уменьшает её на часы рабочих дней. Командировка даёт 8 часов при 100% за день, включая выходные. Риска на полосе —
         норма.</>}
       </p>
     </div>

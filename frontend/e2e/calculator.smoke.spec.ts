@@ -112,8 +112,8 @@ test("калькулятор: месячная цель учитывает ок�
   await expect(dialog.getByTestId("monthly-needed-actual")).toHaveText("131:15");
   await expect(dialog.getByTestId("monthly-needed-effective")).toHaveText("105:00");
   await dialog.getByText("Условия расчёта", { exact: true }).click();
-  await expect(dialog.getByLabel("Ставка, ₽/ч", { exact: true })).toHaveValue("500");
-  await expect(dialog.getByLabel("Норма для оклада, ч:мм", { exact: true })).toHaveValue("160:00");
+  await expect(dialog.getByLabel("Ставка переработки, ₽/ч", { exact: true })).toHaveValue("500");
+  await expect(dialog.getByLabel("Оклад, ₽", { exact: true })).toHaveValue("80000");
   await expect(dialog.getByLabel("Проектные премии, ₽", { exact: true })).toHaveValue("2000");
   await expect(dialog.getByLabel("Штрафное время, ч:мм", { exact: true })).toHaveValue("5:00");
   await expect(dialog.getByLabel("Уже учтено эффективных часов, ч:мм", { exact: true })).toHaveValue("100:00");
@@ -167,7 +167,7 @@ test("калькулятор: ошибка фонового обновления
   await dialog.getByLabel("Хочу получить, ₽", { exact: true }).fill("102000");
   await dialog.getByLabel("Эффективность оставшихся часов, %", { exact: true }).fill("80");
   await dialog.getByText("Условия расчёта", { exact: true }).click();
-  await dialog.getByLabel("Ставка, ₽/ч", { exact: true }).fill("650");
+  await dialog.getByLabel("Ставка переработки, ₽/ч", { exact: true }).fill("650");
   const before = await dialog.getByTestId("monthly-needed-actual").textContent();
   await page.route("**/api/v1/finances/2026/10", (route) => route.fulfill({ status: 503, json: { detail: "Тестовая недоступность" } }));
   // Возвращение к устаревшим данным запускает стандартное фоновое обновление TanStack Query.
@@ -176,7 +176,7 @@ test("калькулятор: ошибка фонового обновления
   await page.evaluate("document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))");
   await failure;
   await expect(dialog.getByLabel("Хочу получить, ₽", { exact: true })).toHaveValue("102000");
-  await expect(dialog.getByLabel("Ставка, ₽/ч", { exact: true })).toHaveValue("650");
+  await expect(dialog.getByLabel("Ставка переработки, ₽/ч", { exact: true })).toHaveValue("650");
   await expect(dialog.getByTestId("monthly-needed-actual")).toHaveText(before!);
 });
 

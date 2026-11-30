@@ -9,6 +9,7 @@ import { planFactShape } from "@/components/charts/PlanFactBar";
 import { axisProps, chart } from "@/components/charts/theme";
 import { Panel } from "@/components/ui/panel";
 import { Segmented } from "@/components/ui/segmented";
+import { dayHours, isCreditedTrip } from "@/lib/day-hours";
 import { WEEKDAYS_SHORT, ddmm, hm, weekday } from "@/lib/format";
 
 const H = 3600;
@@ -29,15 +30,19 @@ export function HoursChart({ data }: { data: EmployeeDetail }) {
   const days = useMemo(
     () =>
       data.days
-        .filter((d) => d.fact || d.plan?.kind === "work")
-        .map((d) => ({
-          key: d.date,
-          label: ddmm(d.date),
-          plan: (d.plan?.planned_sec ?? 0) / H,
-          fact: (d.fact?.worked_sec ?? 0) / H,
-          result: (d.fact?.result_sec ?? 0) / H,
-          missing: d.state === "missing",
-        }))
+        .filter((d) => d.fact || d.plan?.kind === "work" || isCreditedTrip(d))
+        .map((d) => {
+          const hours = dayHours(d);
+          return {
+            key: d.date,
+            label: ddmm(d.date),
+            plan: (d.plan?.planned_sec ?? 0) / H,
+            fact: (hours.worked ?? 0) / H,
+            result: (hours.result ?? 0) / H,
+            missing: d.state === "missing",
+            trip: isCreditedTrip(d),
+          };
+        })
         .map((r) => ({ ...r, outer: Math.max(r.plan, r.fact) })),
     [data.days],
   );
@@ -48,13 +53,14 @@ export function HoursChart({ data }: { data: EmployeeDetail }) {
     fact: w.worked_sec / H,
     result: w.result_sec / H,
     missing: false,
+    trip: false,
     outer: w.worked_sec / H,
   }));
   const rows = mode === "days" ? days : weeks;
   return (
     <Panel
       title="Часы"
-      description={mode === "days" ? "План (контур) и факт (заливка) по дням" : "Часы(+) по неделям, внутри — Часы(e%)"}
+      description={mode === "days" ? "План контуром, учтённые часы заливкой" : "Часы(+) по неделям, внутри — Часы(e%)"}
       actions={
         <Segmented
           label="Группировка"
@@ -84,7 +90,7 @@ export function HoursChart({ data }: { data: EmployeeDetail }) {
                     title={p.label}
                     rows={[
                       ...(mode === "days" ? [{ label: "План", value: hm(p.plan * H) }] : []),
-                      { label: "Часы", value: p.missing ? "нет дейлика" : hm(p.fact * H), color: chart.accent },
+                      { label: p.trip ? "Командировка" : "Часы", value: p.missing ? "нет дейлика" : hm(p.fact * H), color: chart.accent },
                       { label: "Итог (e%)", value: hm(p.result * H) },
                     ]}
                   />
@@ -107,12 +113,13 @@ export function HoursChart({ data }: { data: EmployeeDetail }) {
 }
 
 export function EfficiencyChart({ data }: { data: EmployeeDetail }) {
-  const rows = data.days
-    .filter((d) => d.fact?.efficiency !== null && d.fact?.efficiency !== undefined)
-    .map((d) => ({ label: ddmm(d.date), date: d.date, e: d.fact!.efficiency! }));
+  const rows = data.days.flatMap((d) => {
+    const e = dayHours(d).efficiency;
+    return e === null ? [] : [{ label: ddmm(d.date), date: d.date, e, trip: isCreditedTrip(d) }];
+  });
   const avg = rows.length ? Math.round(rows.reduce((s, r) => s + r.e, 0) / rows.length) : null;
   return (
-    <Panel title="Эффективность" description={avg !== null ? `Как указано в дейликах, в среднем ${avg}%` : "Нет дейликов с эффективностью"}>
+    <Panel title="Эффективность" description={avg !== null ? `В среднем ${avg}%` : "Нет данных об эффективности"}>
       <div className="h-56">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={rows} margin={{ top: 8, right: 8 }}>
@@ -128,7 +135,7 @@ export function EfficiencyChart({ data }: { data: EmployeeDetail }) {
                 return (
                   <TooltipBox
                     title={`${WEEKDAYS_SHORT[weekday(p.date)]}, ${p.label}`}
-                    rows={[{ label: "Эффективность", value: `${p.e}%`, color: chart.accent }]}
+                    rows={[{ label: p.trip ? "Командировка" : "Эффективность", value: `${p.e}%`, color: chart.accent }]}
                   />
                 );
               }}
@@ -137,7 +144,7 @@ export function EfficiencyChart({ data }: { data: EmployeeDetail }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
-      <p className="mt-1 text-[12px] text-ink-3">e% — это данные из дейлика, а не оценка: система не ранжирует людей.</p>
+      <p className="mt-1 text-[12px] text-ink-3">Из дейликов. За отмеченный день командировки учитывается 100%.</p>
     </Panel>
   );
 }

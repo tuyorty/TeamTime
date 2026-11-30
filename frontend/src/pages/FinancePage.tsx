@@ -122,7 +122,11 @@ function FinancePeriod({ year, month, current, department }: { year: number; mon
           <ProjectBonuses rows={filtered} onSelect={select} />
           <details className="rounded-lg border border-line px-4 py-3 text-[13px] text-ink-2">
             <summary className="cursor-pointer font-medium text-ink">Как считается оплата</summary>
-            <div className="mt-3 grid max-w-3xl gap-2 leading-relaxed"><p>Оклад — договорная месячная норма × часовая ставка. Отпуск, командировки и недоработка не уменьшают оклад.</p><p>Отпуск и командировки уменьшают норму для зачёта пропорционально рабочим дням месяца по календарю xTime. Часы командировок исключаются. Переработка — зачтённые часы сверх уменьшенной нормы × ставка; эффективность и штраф за опоздания учитываются.</p><p>К окладу и переработке прибавляются проектные премии администратора. Ставка и норма берутся из условий выбранного месяца. Здесь отображается расчёт сумм; фактические перечисления не отмечаются.</p></div>
+            <div className="mt-3 grid max-w-3xl gap-2 leading-relaxed">
+              <p>Оклад задаётся суммой за месяц. Отпуск, командировки и недоработка сохраняют оклад.</p>
+              <p>При графике на 8 или 4 часа норма меняется по производственному календарю. Отпуск уменьшает норму на часы рабочих дней. За каждый день командировки учитывается 8 часов при 100% эффективности, включая выходные.</p>
+              <p>Переработка оплачивается по часовой ставке после учёта эффективности, штрафа и нормы. Проектные премии прибавляются к рассчитанной сумме.</p>
+            </div>
           </details>
           {selected ? <FinanceDetails key={selected.employee.id} row={selected} year={year} month={month} label={label} onClose={() => setSearch({})} /> : null}
           {adding ? <BonusForm month={`${monthValue}-01`} label={label} onClose={() => setAdding(false)} /> : null}

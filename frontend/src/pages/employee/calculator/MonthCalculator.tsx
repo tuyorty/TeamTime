@@ -31,7 +31,7 @@ export function MonthCalculator({ data, today, suggestedEfficiency, suggestionId
     <div className="flex flex-wrap items-end justify-between gap-3">
       <Field label="Месяц расчёта"><Input type="month" value={month} min="2000-01" max="2100-12" className="h-10 w-44"
         onChange={(event) => { setMonth(event.target.value); setManual(false); }} /></Field>
-      <p className="max-w-sm text-[12px] text-ink-2">Полный оклад за норму + переработка по той же ставке + проектные премии.</p>
+      <p className="max-w-sm text-[12px] text-ink-2">Оклад + переработка по часовой ставке + проектные премии.</p>
     </div>
     {!validMonth ? <p role="alert" className="text-sm text-late-ink">Выберите месяц.</p>
       : query.isPending && !manual ? <p role="status" className="py-10 text-center text-sm text-ink-2">Загружаем условия и часы сотрудника…</p>
@@ -50,7 +50,7 @@ function MonthForm({ row, suggestedEfficiency, suggestionId, onReset }: { row?: 
   const summary = source?.summary;
   const [mode, setMode] = useState<"target" | "hours">("target");
   const [rate, setRate] = useState(summary ? String(Number(summary.hourly_rate)) : "");
-  const [contract, setContract] = useState(summary ? hm(summary.contract_norm_sec) : "");
+  const [salary, setSalary] = useState(source ? String(Number(source.amounts.salary)) : "");
   const [norm, setNorm] = useState(summary ? hm(summary.norm_sec) : "");
   const [bonuses, setBonuses] = useState(source ? String(Number(source.amounts.project_bonuses)) : "0");
   const [penalty, setPenalty] = useState(hm(summary?.penalty_sec ?? 0));
@@ -69,7 +69,7 @@ function MonthForm({ row, suggestedEfficiency, suggestionId, onReset }: { row?: 
   // Длительности API могут содержать секунды: сохраняем точность, пока поле не изменено.
   const duration = (text: string, original?: number) => original !== undefined && text === hm(original) ? original : readHours(text);
   const terms = {
-    contractNormSec: duration(contract, summary?.contract_norm_sec), normSec: duration(norm, summary?.norm_sec),
+    normSec: duration(norm, summary?.norm_sec), fixedSalary: salary,
     hourlyRate: rate, projectBonuses: bonuses, penaltySec: duration(penalty, summary?.penalty_sec),
   };
   const workedSec = duration(worked, summary?.worked_sec);
@@ -92,7 +92,7 @@ function MonthForm({ row, suggestedEfficiency, suggestionId, onReset }: { row?: 
       <Button className="h-auto whitespace-normal py-2" variant={mode === "target" ? "primary" : "ghost"} aria-pressed={mode === "target"} onClick={() => setMode("target")}><Target />Цель по сумме</Button>
       <Button className="h-auto whitespace-normal py-2" variant={mode === "hours" ? "primary" : "ghost"} aria-pressed={mode === "hours"} onClick={() => setMode("hours")}>Расчёт по часам<ArrowRight /></Button>
     </div>
-    {!source ? <p className="rounded-md bg-deviation-soft p-3 text-[12px] text-deviation-ink">Ручной расчёт. Укажите ставку и обе нормы в условиях ниже; часы, премии и штрафы из таблицы не загружены.</p> : null}
+    {!source ? <p className="rounded-md bg-deviation-soft p-3 text-[12px] text-deviation-ink">Для ручного расчёта укажите оклад, часовую ставку и норму переработки в условиях ниже.</p> : null}
     <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
       <div className="min-w-0 space-y-5">
         {mode === "target" ? <>
@@ -103,7 +103,7 @@ function MonthForm({ row, suggestedEfficiency, suggestionId, onReset }: { row?: 
             <Input type="number" min="1" max="31" step="1" placeholder="Например, 10" value={days} onChange={(event) => setDays(event.target.value)} className="h-10" />
           </Field>
         </> : <>
-          <HoursField label="Фактические часы за месяц, ч:мм" value={worked} onChange={(text) => { setWorked(text); setEffective(null); }} hint="Общее время в интервалах. Можно ввести 160:30 или 160,5." />
+          <HoursField label="Фактические часы за месяц, ч:мм" value={worked} onChange={(text) => { setWorked(text); setEffective(null); }} hint="Часы по дейликам и командировкам. Можно ввести 160:30 или 160,5." />
           <EfficiencyField label="Эффективность за месяц, %" value={efficiency} onChange={changeEfficiency} />
           <HoursField label="Эффективные часы за месяц, ч:мм" value={effectiveText} onChange={(text) => {
             setEffective(text);
@@ -114,10 +114,10 @@ function MonthForm({ row, suggestedEfficiency, suggestionId, onReset }: { row?: 
         <details className="rounded-lg border border-line p-4" open={!source || undefined}>
           <summary className="cursor-pointer text-[13px] font-semibold">Условия расчёта</summary>
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
-            <Field label="Ставка, ₽/ч"><Input inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} className="h-10" /></Field>
+            <Field label="Ставка переработки, ₽/ч"><Input inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} className="h-10" /></Field>
             <Field label="Проектные премии, ₽"><Input inputMode="decimal" value={bonuses} onChange={(event) => setBonuses(event.target.value)} className="h-10" /></Field>
-            <HoursField label="Норма для оклада, ч:мм" value={contract} onChange={setContract} />
-            <HoursField label="Норма для переработки, ч:мм" value={norm} onChange={setNorm} hint="С учётом отпусков и командировок." />
+            <Field label="Оклад, ₽"><Input inputMode="decimal" value={salary} onChange={(event) => setSalary(event.target.value)} className="h-10" /></Field>
+            <HoursField label="Норма для переработки, ч:мм" value={norm} onChange={setNorm} hint="По производственному календарю или условиям сотрудника с учётом отпусков." />
             <HoursField label="Штрафное время, ч:мм" value={penalty} onChange={setPenalty} hint="Готовый месячный штраф, а не исходные опоздания." />
             <HoursField label="Уже учтено эффективных часов, ч:мм" value={current} onChange={setCurrent} hint="Исходная точка для цели по сумме, до штрафа." />
           </div>

@@ -205,7 +205,7 @@ export function SettingsTab() {
                 ))}
               </Select>
             </Field>
-            <Field label="Норма по умолчанию, ч/мес" hint="Для новых сотрудников">
+            <Field label="Норма по умолчанию, ч/мес" hint="160 соответствует 8 ч в день, 80 — 4 ч по производственному календарю. Иные значения задают постоянную месячную норму.">
               <Input
                 inputMode="numeric"
                 value={form.default_norm_hours ?? 160}
@@ -241,14 +241,14 @@ export function SettingsTab() {
               })}
             </div>
             <p className="mt-1.5 text-[12px] text-ink-3">
-              Суббота по умолчанию рабочая по плану сотрудника, воскресенье — выходной.
+              Используются в расписании и при расчёте своей месячной нормы. На производственный календарь не влияют.
             </p>
           </fieldset>
           <Field
             className="mt-4"
             label="Праздники"
             error={badDates.length ? `Не дата: ${badDates.join(", ")}` : null}
-            hint="По одной дате ГГГГ-ММ-ДД в строке. В праздник план отменяется"
+            hint="По одной дате ГГГГ-ММ-ДД в строке. В эти даты план отменяется. Производственный календарь рассчитывается отдельно."
           >
             <Textarea value={holidays} onChange={(e) => setHolidays(e.target.value)} rows={4} />
           </Field>

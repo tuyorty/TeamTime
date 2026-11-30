@@ -14,7 +14,7 @@ import { Field, Input, Select, Switch, Textarea } from "@/components/ui/field";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
 import { employeeColor } from "@/lib/colors";
-import { hm } from "@/lib/format";
+import { hm, money } from "@/lib/format";
 import { useTheme } from "@/lib/theme";
 import { CalculationHistory } from "./CalculationHistory";
 import { DEPARTMENTS, departmentOf, useDepartmentFilter, type Department } from "@/lib/departments";
@@ -66,7 +66,7 @@ export function EmployeesTab() {
       </div>
       <DepartmentFilter value={department.department} onChange={department.setDepartment} />
       <div className="overflow-x-auto rounded-lg border border-line bg-surface">
-        <table className="w-full min-w-[760px] border-collapse text-[13px]">
+        <table className="w-full min-w-[860px] border-collapse text-[13px]">
           <thead className="border-b border-line bg-surface-2/60 text-left text-[12px] text-ink-3">
             <tr>
               <th scope="col" className="px-3 py-2 font-medium">
@@ -79,10 +79,13 @@ export function EmployeesTab() {
                 Должность
               </th>
               <th scope="col" className="px-3 py-2 text-right font-medium">
-                Норма в месяц
+                График для нормы
               </th>
               <th scope="col" className="px-3 py-2 text-right font-medium">
-                Ставка, ₽/ч
+                Оклад, ₽/мес
+              </th>
+              <th scope="col" className="px-3 py-2 text-right font-medium">
+                Переработка, ₽/ч
               </th>
               <th scope="col" className="px-3 py-2" />
             </tr>
@@ -103,7 +106,8 @@ export function EmployeesTab() {
                 </td>
                 <td className="px-3 py-2">{e.short_name}</td>
                 <td className="px-3 py-2 text-ink-2">{e.position}</td>
-                <td className="px-3 py-2 text-right tnum">{hm(e.monthly_norm_minutes * 60)}</td>
+                <td className="px-3 py-2 text-right tnum">{e.monthly_norm_minutes === 9600 ? "8 ч/день" : e.monthly_norm_minutes === 4800 ? "4 ч/день" : `${hm(e.monthly_norm_minutes * 60)} в месяц`}</td>
+                <td className="px-3 py-2 text-right tnum">{e.fixed_salary != null ? money(e.fixed_salary) : "—"}</td>
                 <td className="px-3 py-2 text-right tnum">{Number(e.hourly_rate).toLocaleString("ru-RU")}</td>
                 <td className="px-3 py-2 text-right">
                   <Button size="sm" variant="ghost" onClick={() => setEditing(e)}>
@@ -156,7 +160,9 @@ function EmployeeForm({
     help_with: employee?.help_with ?? "",
     effectiveMonth: today.slice(0, 7),
     avatar_url: employee?.avatar_url ?? "",
-    norm: employee ? String(employee.monthly_norm_minutes / 60) : "160",
+    normMode: !employee || employee.monthly_norm_minutes === 9600 ? "full" : employee.monthly_norm_minutes === 4800 ? "half" : "custom",
+    norm: employee && ![9600, 4800].includes(employee.monthly_norm_minutes) ? String(employee.monthly_norm_minutes / 60) : "",
+    salary: employee?.fixed_salary != null ? String(employee.fixed_salary) : "",
     rate: employee ? String(Number(employee.hourly_rate)) : "0",
     color: employee?.color || COLORS[0]!,
     is_active: employee?.is_active ?? true,
@@ -164,8 +170,19 @@ function EmployeeForm({
   const set = (k: keyof typeof form) => (v: string | boolean) => setForm((f) => ({ ...f, [k]: v }));
   const shortError =
     form.short_name && !SHORT_NAME.test(form.short_name.trim()) ? "Как в расписании: «Иванов И.И.»" : null;
-  const normError = !(Number(form.norm) >= 0 && Number(form.norm) <= 400) ? "От 0 до 400 часов" : null;
-  const rateError = !(Number(form.rate) >= 0) ? "Не меньше нуля" : null;
+  const normHours = form.normMode === "full" ? 160 : form.normMode === "half" ? 80 : Number(form.norm.replace(",", "."));
+  const normMinutes = Math.round(normHours * 60);
+  const normError = form.normMode === "custom" && (!form.norm.trim() || !(normHours >= 0 && normHours <= 400))
+    ? "Укажите от 0 до 400 часов"
+    : form.normMode === "custom" && [9600, 4800].includes(normMinutes)
+      ? "Для 160 или 80 часов выберите график на 8 или 4 часа"
+      : null;
+  const rate = form.rate.trim().replace(",", ".");
+  const salary = form.salary.trim().replace(",", ".");
+  const [editedTerms, setEditedTerms] = useState({ norm: false, rate: false, salary: false });
+  const editTerm = (term: keyof typeof editedTerms) => setEditedTerms((current) => ({ ...current, [term]: true }));
+  const rateError = !rate || !Number.isFinite(Number(rate)) || Number(rate) < 0 ? "Укажите ставку от нуля" : null;
+  const salaryError = salary && !/^\d+(?:\.\d{1,2})?$/.test(salary) ? "Укажите сумму от нуля с точностью до копеек" : null;
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [photoLoading, setPhotoLoading] = useState(false);
   const [photoSource, setPhotoSource] = useState<AvatarSource | null>(null);
@@ -173,7 +190,7 @@ function EmployeeForm({
 
   const save = useAdminMutation(
     async () => {
-      const body: EmployeeIn = {
+      const body: Omit<EmployeeIn, "monthly_norm_minutes" | "hourly_rate"> & Partial<Pick<EmployeeIn, "monthly_norm_minutes" | "hourly_rate">> = {
         full_name: form.full_name.trim(),
         short_name: form.short_name.trim(),
         position: form.position.trim(),
@@ -184,8 +201,9 @@ function EmployeeForm({
         help_with: form.help_with.trim(),
         terms_effective_from: `${form.effectiveMonth}-01`,
         avatar_url: photoSource ? await prepareAvatar(photoSource, photoCrop) : form.avatar_url,
-        monthly_norm_minutes: Math.round(Number(form.norm) * 60),
-        hourly_rate: form.rate.replace(",", "."),
+        ...(!employee || editedTerms.norm ? { monthly_norm_minutes: normMinutes } : {}),
+        ...(!employee || editedTerms.rate ? { hourly_rate: rate } : {}),
+        ...(editedTerms.salary && salary ? { fixed_salary: salary } : {}),
         color: form.color,
         is_active: form.is_active,
       };
@@ -200,6 +218,8 @@ function EmployeeForm({
         ["day-summary"],
         ["week"],
         ["month"],
+        ["finances"],
+        ["calculator-finance"],
         ["plans"],
         ["calculation-history"],
       ],
@@ -226,6 +246,7 @@ function EmployeeForm({
       className="grid gap-3"
       onSubmit={(e) => {
         e.preventDefault();
+        if (!form.full_name.trim() || !form.short_name.trim() || shortError || normError || rateError || salaryError || photoLoading || save.isPending) return;
         save.mutate(undefined, { onSuccess: onDone });
       }}
     >
@@ -331,7 +352,7 @@ function EmployeeForm({
         <Textarea maxLength={500} value={form.help_with} onChange={(e) => set("help_with")(e.target.value)} />
       </Field>
       <Field
-        label="Норму и ставку применять с месяца"
+        label="Условия оплаты применять с месяца"
         hint="Предыдущие месяцы сохраняют действовавшие условия. Изменение задним числом пересчитает соответствующий период."
       >
         <Input
@@ -347,12 +368,36 @@ function EmployeeForm({
       <Field label="О сотруднике" hint="Специализация, интересы, с какими вопросами обращаться">
         <Textarea maxLength={500} value={form.about} onChange={(e) => set("about")(e.target.value)} />
       </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Норма в месяц, ч" error={normError} hint="Договорная норма для оклада. Отпуск и командировки уменьшают норму часов для зачёта.">
-          <Input inputMode="decimal" value={form.norm} onChange={(e) => set("norm")(e.target.value)} />
+      <Field label="График для нормы" hint="При 8 или 4 часах в день норма зависит от производственного календаря.">
+        <Select value={form.normMode} onChange={(event) => {
+          editTerm("norm");
+          set("normMode")(event.target.value);
+        }}>
+          <option value="full">Пятидневка, 8 ч в день</option>
+          <option value="half">Пятидневка, 4 ч в день</option>
+          <option value="custom">Своя месячная норма</option>
+        </Select>
+      </Field>
+      {form.normMode === "custom" ? (
+        <Field label="Своя норма, ч/мес" error={normError}>
+          <Input inputMode="decimal" value={form.norm} onChange={(event) => {
+            editTerm("norm");
+            set("norm")(event.target.value);
+          }} />
         </Field>
-        <Field label="Ставка, ₽/ч" error={rateError} hint="Для оклада и оплаты переработки">
-          <Input inputMode="decimal" value={form.rate} onChange={(e) => set("rate")(e.target.value)} />
+      ) : null}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="Оклад, ₽/мес" error={salaryError} hint={employee ? "Сумма за месяц. Измените её, чтобы задать новый оклад с выбранного месяца." : "Если оставить пустым, начальный оклад составит договорную норму × ставку."}>
+          <Input inputMode="decimal" value={form.salary} onChange={(event) => {
+            editTerm("salary");
+            set("salary")(event.target.value);
+          }} />
+        </Field>
+        <Field label="Ставка переработки, ₽/ч" error={rateError}>
+          <Input inputMode="decimal" value={form.rate} onChange={(event) => {
+            editTerm("rate");
+            set("rate")(event.target.value);
+          }} />
         </Field>
       </div>
       <Field label="Цвет на графиках">
@@ -419,6 +464,7 @@ function EmployeeForm({
             !!shortError ||
             !!normError ||
             !!rateError ||
+            !!salaryError ||
             photoLoading ||
             save.isPending
           }

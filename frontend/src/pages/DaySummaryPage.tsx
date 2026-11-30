@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/field";
 import { Panel } from "@/components/ui/panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
+import { dayHours, isCreditedTrip } from "@/lib/day-hours";
 import { clock, dayMonth, hm, isoDate, parseDate } from "@/lib/format";
 
 function shiftDay(day: string, delta: number) {
@@ -67,7 +68,7 @@ export function DaySummary() {
   const received = filteredRows.filter((row) => row.cell.fact);
   const late = filteredRows.filter((row) => row.cell.late_sec);
   const rows = [...filteredRows]
-    .filter((row) => row.cell.fact || waitingForDaily(row) || row.cell.flags.includes("no_show_confirmed"))
+    .filter((row) => row.cell.fact || waitingForDaily(row) || row.cell.flags.includes("no_show_confirmed") || isCreditedTrip(row.cell))
     .sort(
       (a, b) =>
         Number(!!a.cell.fact) - Number(!!b.cell.fact) ||
@@ -136,7 +137,7 @@ export function DaySummary() {
         description={
           isToday
             ? "Дейлики появятся по мере завершения работы."
-            : "В списке сотрудники с рабочим расписанием или дейликом за эту дату."
+            : "В списке рабочие смены, дейлики и командировки за эту дату."
         }
       >
         {rows.length ? (
@@ -162,7 +163,9 @@ export function DaySummary() {
                 </div>
                 <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pl-11 sm:contents">
                   <div className="grid justify-items-start gap-1 sm:justify-items-end">
-                    {row.cell.fact ? (
+                    {isCreditedTrip(row.cell) ? (
+                      <Badge tone="absence">Командировка · {hm(dayHours(row.cell).result)} · 100%</Badge>
+                    ) : row.cell.fact ? (
                       <>
                         <span className="flex items-center gap-1 text-[13px] font-medium tnum">
                           <CheckCircle2 className="size-3.5 text-accent" />

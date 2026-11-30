@@ -20,8 +20,8 @@ export interface DayCalculation {
   roundingDeltaMinutes: number;
 }
 export interface MonthTerms {
-  contractNormSec: number;
   normSec: number;
+  fixedSalary: number | string;
   hourlyRate: number | string;
   projectBonuses: number | string;
   penaltySec: number;
@@ -204,11 +204,12 @@ function roundedMinute(value: Fraction): number {
 }
 
 function checkTerms(input: MonthTerms): void {
-  if (![input.contractNormSec, input.normSec, input.penaltySec].every(valid)) throw new Error("Норма и штрафное время должны быть неотрицательными.");
-  if (input.normSec > input.contractNormSec) throw new Error("Норма с учётом отсутствий не может быть больше полной нормы.");
+  if (![input.normSec, input.penaltySec].every(valid)) throw new Error("Норма и штрафное время должны быть неотрицательными.");
   const rate = numeric(fraction(input.hourlyRate));
+  const salary = numeric(fraction(input.fixedSalary));
   const bonus = numeric(fraction(input.projectBonuses));
   if (!valid(rate) || rate > 1_000_000) throw new Error("Ставка должна быть от 0 до 1 000 000 ₽ в час.");
+  if (!valid(salary)) throw new Error("Оклад должен быть неотрицательным.");
   if (!valid(bonus)) throw new Error("Проектные премии должны быть неотрицательными.");
 }
 
@@ -216,7 +217,7 @@ function breakdown(input: MonthTerms, effective: Fraction): MoneyBreakdown {
   const credited = subtract(effective, fraction(input.penaltySec));
   const overtime = positive(subtract(credited, fraction(input.normSec)));
   const ratePerSecond = divide(fraction(input.hourlyRate), fraction(3600));
-  const salary = cents(multiply(fraction(input.contractNormSec), ratePerSecond));
+  const salary = cents(fraction(input.fixedSalary));
   const overtimePay = cents(multiply(overtime, ratePerSecond));
   const bonus = cents(fraction(input.projectBonuses));
   return {

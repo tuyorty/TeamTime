@@ -12,6 +12,7 @@ import { Field, Input, Select } from "@/components/ui/field";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
+import { dayHours, isCreditedTrip } from "@/lib/day-hours";
 import { clock, hm, humanDay, span } from "@/lib/format";
 import { formatIntervals, parseIntervals, totalSeconds } from "@/lib/intervals";
 
@@ -83,6 +84,8 @@ export function DayDetail({ employee, cell, initialEditing = null, refreshing = 
   const axis = axisFor([cell]);
   const f = cell.fact;
   const p = cell.plan;
+  const trip = isCreditedTrip(cell);
+  const hours = dayHours(cell);
 
   return (
     <div className="grid gap-6">
@@ -114,7 +117,7 @@ export function DayDetail({ employee, cell, initialEditing = null, refreshing = 
             </p>
           ) : null}
         </Row>
-        <Row label="Факт">
+        <Row label={trip ? "Дейлик" : "Факт"}>
           {f ? (
             <>
               {f.intervals.map(([a, b]) => span(a, b)).join("; ")}
@@ -131,24 +134,23 @@ export function DayDetail({ employee, cell, initialEditing = null, refreshing = 
             <span className="text-ink-3">—</span>
           )}
         </Row>
-        {f ? (
+        {trip ? (
+          <Row label="Зачтено">
+            <span className="font-medium">{hm(hours.worked)} × 100% = {hm(hours.result)}</span>
+            <p className="mt-1 text-[12px] text-ink-3">По отметке о командировке.</p>
+          </Row>
+        ) : f ? (
           <>
             <Row label="Пришёл / ушёл">
               {clock(f.start)} / {clock(f.end)}
             </Row>
             <Row label="Итог">
-              {cell.status === "business_trip" ? (
-                <span className="text-ink-2">{hm(f.worked_sec)} в дейлике; в зачёт — 0:00. Командировка оплачивается отдельно.</span>
-              ) : (
-                <>
-                  <span className="font-medium">
-                    {hm(f.worked_sec)} × {f.efficiency ?? "?"}% = {hm(f.result_sec)}
-                  </span>
-                  {f.efficiency === null || f.efficiency === undefined ? (
-                    <span className="ml-2 text-deviation-ink">эффективность не указана</span>
-                  ) : null}
-                </>
-              )}
+              <span className="font-medium">
+                {hm(hours.worked)} × {hours.efficiency ?? "?"}% = {hm(hours.result)}
+              </span>
+              {hours.efficiency === null ? (
+                <span className="ml-2 text-deviation-ink">эффективность не указана</span>
+              ) : null}
             </Row>
           </>
         ) : null}
@@ -464,8 +466,10 @@ function StatusForm({ employee, cell, onDone }: { employee: EmployeeBrief; cell:
       <Field label="По какое число" hint="Можно отметить отпуск, больничный или командировку на весь период">
         <Input type="date" min={cell.date} value={end} onChange={(e) => setEnd(e.target.value)} />
       </Field>
-      {kind === "vacation" || kind === "business_trip" ? (
-        <p className="text-[12px] text-ink-2">Норма уменьшится пропорционально рабочим дням периода по календарю xTime. Оклад сохранится.{kind === "business_trip" ? " Часы командировки не входят в зачёт и переработку." : ""}</p>
+      {kind === "vacation" ? (
+        <p className="text-[12px] text-ink-2">Часы отпуска вычитаются из нормы за рабочие дни по календарю. Оклад сохранится.</p>
+      ) : kind === "business_trip" ? (
+        <p className="text-[12px] text-ink-2">За каждый день, включая выходные, зачтётся 8 часов при 100% эффективности. Эти часы входят в переработку сверх нормы. Норма сохраняется.</p>
       ) : null}
       <Field label="Комментарий">
         <Input value={note} onChange={(e) => setNote(e.target.value)} />

@@ -15,6 +15,7 @@ import { AxisTicks, DayStrip } from "@/components/domain/DayStrip";
 import { axisFor, type Axis } from "@/lib/axis";
 import { ErrorState, TruncationNote } from "@/components/domain/feedback";
 import { DEVIATION, STATUS } from "@/components/domain/states";
+import { dayHours, isCreditedTrip } from "@/lib/day-hours";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from "@/components/ui/dropdown";
@@ -377,6 +378,14 @@ function EmployeeCell({
 
 function CellBody({ cell, density }: { cell: DayCell; density: Density }) {
   const f = cell.fact;
+  if (isCreditedTrip(cell)) {
+    return (
+      <div className="grid gap-0.5 text-[12px]">
+        <span className="flex items-center gap-1 text-absence-ink"><STATUS.business_trip.icon className="size-3.5" />Командировка</span>
+        <span className="font-medium tnum">{hm(dayHours(cell).result)} · 100%</span>
+      </div>
+    );
+  }
   if (!f) {
     if (cell.flags.includes("no_show_confirmed")) {
       return (
@@ -419,10 +428,10 @@ function CellBody({ cell, density }: { cell: DayCell; density: Density }) {
     <div className="grid gap-0.5 text-[12px] leading-4 tnum">
       {density === "detailed" ? <span className="text-ink-2">{span(f.start, f.end)}</span> : null}
       <span className="block truncate">
-        <span className="mr-1.5 text-[13px] font-semibold text-ink">{hm(f.worked_sec)}</span>
+        <span className="mr-1.5 text-[13px] font-semibold text-ink">{hm(dayHours(cell).worked)}</span>
         {f.efficiency !== null && f.efficiency !== undefined ? (
-          <span className="text-ink-3" title={`${f.efficiency}% = ${hm(f.result_sec)}`}>
-            {f.efficiency}%{density === "detailed" ? <> = {hm(f.result_sec)}</> : null}
+          <span className="text-ink-3" title={`${f.efficiency}% = ${hm(dayHours(cell).result)}`}>
+            {f.efficiency}%{density === "detailed" ? <> = {hm(dayHours(cell).result)}</> : null}
           </span>
         ) : (
           <span className="text-deviation-ink">e% ?</span>

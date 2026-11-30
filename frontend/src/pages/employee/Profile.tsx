@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { copyText, formatPhone, phoneHref } from "@/lib/phone";
 import { clock, dayMonth, hm } from "@/lib/format";
+import { dayHours, isCreditedTrip } from "@/lib/day-hours";
 import { EmployeeCalculator } from "./Calculator";
 
 export function EmployeeProfile({ data }: { data: EmployeeDetail }) {
@@ -156,6 +157,11 @@ export function EmployeeProfile({ data }: { data: EmployeeDetail }) {
               {plan.intervals.map(([start, end]) => `${clock(start)}–${clock(end)}`).join(" · ")}
             </p>
           ) : null}
+          {row && isCreditedTrip(row.cell) ? (
+            <p className="flex items-center gap-1.5 text-[13px] tnum">
+              <Clock3 className="size-3.5 text-ink-3" /> В зачёт {hm(dayHours(row.cell).result)} · 100%
+            </p>
+          ) : null}
           {row?.cell.status_note || plan?.note ? (
             <p className="text-[12px] text-ink-2">{row?.cell.status_note || plan?.note}</p>
           ) : null}
@@ -183,9 +189,9 @@ export function EmployeeProfile({ data }: { data: EmployeeDetail }) {
             </p>
           ) : null}
           <p className="text-[12px] text-ink-3">
-            Норма:{" "}
+            Норма месяца в отчёте:{" "}
             <span className="font-medium text-ink-2 tnum">
-              {hm(employee.monthly_norm_minutes * 60)} в месяц
+              {data.month.calculation_ready === false ? "—" : hm(data.month.norm_sec)}
             </span>
           </p>
         </div>

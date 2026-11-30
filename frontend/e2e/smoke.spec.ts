@@ -28,7 +28,7 @@ test("финансы: шапка и количество сотрудников 
   await expect(section).toContainText(money(0));
 });
 
-test("командировка: администратор меняет норму за период, оклад сохраняется", async ({ page }) => {
+test("отпуск: администратор меняет норму за период, оклад сохраняется", async ({ page }) => {
   await login(page);
   const before = await (await page.request.get("/api/v1/finances/2026/2")).json();
   const original = before.rows.find((row: { summary: { contract_norm_sec: number } }) => row.summary.contract_norm_sec > 0);
@@ -39,7 +39,7 @@ test("командировка: администратор меняет норм
     await page.goto(`/week/2026/6?day=2026-02-02&e=${employee.id}`);
     const detail = page.getByRole("dialog");
     await detail.getByRole("button", { name: "Статус", exact: true }).click();
-    await detail.getByLabel("Статус", { exact: true }).selectOption("business_trip");
+    await detail.getByLabel("Статус", { exact: true }).selectOption("vacation");
     await detail.getByLabel("По какое число").fill("2026-02-15");
     await expect(detail.getByText(/Оклад сохранится/)).toBeVisible();
     await detail.getByRole("button", { name: "Сохранить статус", exact: true }).click();
@@ -53,14 +53,44 @@ test("командировка: администратор меняет норм
     expect(changed.amounts.salary).toBe(original.amounts.salary);
     await page.goto("/finances?month=2026-02");
     await page.getByRole("button", { name: `Расчёт: ${employee.short_name}`, exact: true }).first().click();
-    await expect(page.getByRole("dialog").getByText(/Отпуск и командировки: исключено/)).toBeVisible();
-    await expect(page.getByRole("dialog").getByText(/договорной нормы/)).toBeVisible();
+    await expect(page.getByRole("dialog").getByText(/Рабочих дней отпуска:/)).toBeVisible();
+    await expect(page.getByRole("dialog").getByText(/Месячная сумма по условиям сотрудника/)).toBeVisible();
   } finally {
     const response = await page.request.put(path, { headers, data: { kind: null, end: "2026-02-15", reason: "Завершена проверка демо" } });
     expect(response.ok()).toBeTruthy();
   }
   const after = await (await page.request.get("/api/v1/finances/2026/2")).json();
   expect(after.rows.find((row: { employee: { id: number } }) => row.employee.id === employee.id).summary.norm_sec).toBe(original.summary.norm_sec);
+});
+
+test("командировка: за выходные зачтены 8 часов в день, норма сохранена", async ({ page }) => {
+  await login(page);
+  const request = page.request;
+  const before = await (await request.get("/api/v1/finances/2026/2")).json();
+  const original = before.rows.find((row: { summary: { contract_norm_sec: number } }) => row.summary.contract_norm_sec > 0);
+  const employee = original.employee;
+  const date = "2026-02-07";
+  const end = "2026-02-08";
+  const status = `/api/v1/admin/days/${employee.id}/${date}/status`;
+  const headers = { "X-Requested-With": "teamtime" };
+  try {
+    await page.goto(`/admin/days?employee=${employee.id}&date=${date}&edit=status`);
+    await page.getByLabel("Статус", { exact: true }).selectOption("business_trip");
+    await page.getByLabel("По какое число").fill(end);
+    await expect(page.getByText(/включая выходные, зачтётся 8 часов/)).toBeVisible();
+    await page.getByRole("button", { name: "Сохранить статус", exact: true }).click();
+    await expect(page.getByText("8:00 × 100% = 8:00", { exact: true })).toBeVisible({ timeout: 10_000 });
+    await page.goto(`/?view=summary&date=${end}`);
+    await expect(page.getByText("Командировка · 8:00 · 100%", { exact: true })).toBeVisible();
+    const after = await (await request.get("/api/v1/finances/2026/2")).json();
+    const changed = after.rows.find((row: { employee: { id: number } }) => row.employee.id === employee.id);
+    expect(changed.summary.norm_sec).toBe(original.summary.norm_sec);
+    expect(changed.summary.result_sec - original.summary.result_sec).toBe(16 * 3600);
+    expect(changed.amounts.salary).toBe(original.amounts.salary);
+  } finally {
+    const response = await request.put(status, { headers, data: { kind: null, end, reason: "Завершена проверка демо" } });
+    expect(response.ok()).toBeTruthy();
+  }
 });
 
 test("финансы: расчёт, выбор месяца, премия и отмена с сохранением истории", async ({ page }) => {

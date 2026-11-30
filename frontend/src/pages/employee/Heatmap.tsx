@@ -3,6 +3,7 @@ import { STATUS } from "@/components/domain/states";
 import { Panel } from "@/components/ui/panel";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
+import { dayHours, isCreditedTrip } from "@/lib/day-hours";
 import { MONTHS, WEEKDAYS_SHORT, dayMonth, hm, parseDate, rangeShort, weekday } from "@/lib/format";
 
 const STEPS = [0, 2, 4, 6, 8, 10];
@@ -18,7 +19,8 @@ function level(seconds: number): number {
 const FILL = ["", "18%", "34%", "52%", "72%", "100%"];
 
 function title(c: DayCell): string {
-  if (c.fact) return `${dayMonth(c.date)}: ${hm(c.fact.worked_sec)}`;
+  if (isCreditedTrip(c)) return `${dayMonth(c.date)}: командировка, ${hm(dayHours(c).result)} · 100%`;
+  if (c.fact) return `${dayMonth(c.date)}: ${hm(dayHours(c).worked)}`;
   if (c.flags.includes("no_show_confirmed")) return `${dayMonth(c.date)}: невыход подтверждён, ${hm(c.late_sec)} в опоздания`;
   if (c.status) return `${dayMonth(c.date)}: ${STATUS[c.status].label.toLowerCase()}`;
   if (c.state === "missing") return `${dayMonth(c.date)}: нет дейлика`;
@@ -119,6 +121,8 @@ function CalendarMonth({
                 {index + 1}
               </div>
             );
+          const worked = dayHours(cell).worked ?? 0;
+          const hasHours = !!cell.fact || isCreditedTrip(cell);
           return (
             <Tooltip key={date} content={title(cell)}>
               <div
@@ -127,24 +131,24 @@ function CalendarMonth({
                 aria-label={title(cell)}
                 className={cn(
                   "relative flex h-10 items-start rounded-[4px] p-1 text-[11px] tnum",
-                  cell.fact ? "text-ink" : "bg-surface-2 text-ink-3",
-                  !cell.fact && cell.status && cell.status !== "remote" && "hatch-absence",
+                  hasHours ? "text-ink" : "bg-surface-2 text-ink-3",
+                  !hasHours && cell.status && cell.status !== "remote" && "hatch-absence",
                   cell.state === "missing" && "border border-dashed border-ink-3 bg-transparent",
                   cell.flags.includes("no_show_confirmed") && "border border-late/50 bg-late-soft text-late-ink",
                   date > today && "opacity-50",
                 )}
                 style={
-                  cell.fact
+                  hasHours
                     ? {
                         background:
                           "color-mix(in oklab, var(--accent) " +
-                          (FILL[level(cell.fact.worked_sec)] || "8%") +
+                          (FILL[level(worked)] || "8%") +
                           ", var(--surface-2))",
                       }
                     : undefined
                 }
               >
-                <span className={cn(level(cell.fact?.worked_sec ?? 0) >= 4 && "text-on-accent")}>
+                <span className={cn(level(worked) >= 4 && "text-on-accent")}>
                   {index + 1}
                 </span>
               </div>

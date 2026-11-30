@@ -1,7 +1,7 @@
 import { useCalculationHistory } from "@/api/queries";
 import type { AppSettings } from "@/api/types";
 import { Button } from "@/components/ui/button";
-import { hm } from "@/lib/format";
+import { hm, money } from "@/lib/format";
 
 export function CalculationHistory({
   employeeId,
@@ -25,8 +25,8 @@ export function CalculationHistory({
               .filter((row) => Number(row.employee_id) === employeeId)
               .map((row, index) => (
                 <p key={index}>
-                  С {String(row.effective_from)} · норма {hm(Number(row.monthly_norm_minutes) * 60)} ·{" "}
-                  {String(row.hourly_rate)} ₽/ч
+                  С {String(row.effective_from)} · {Number(row.monthly_norm_minutes) === 9600 ? "8 ч/день" : Number(row.monthly_norm_minutes) === 4800 ? "4 ч/день" : `норма ${hm(Number(row.monthly_norm_minutes) * 60)} в месяц`} ·{" "}
+                  {String(row.hourly_rate)} ₽/ч{row.fixed_salary != null ? ` · оклад ${money(String(row.fixed_salary))}` : ""}
                 </p>
               ))
           : data.calculations.map((row, index) => {

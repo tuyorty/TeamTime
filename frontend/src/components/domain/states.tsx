@@ -4,6 +4,7 @@ import {
 } from "lucide-react";
 
 import type { DayCell, StatusKind } from "@/api/types";
+import { dayHours, isCreditedTrip } from "@/lib/day-hours";
 import { clock } from "@/lib/format";
 
 export const STATUS: Record<StatusKind, { label: string; icon: LucideIcon; tone: "absence" | "neutral" }> = {
@@ -29,15 +30,20 @@ export const DEVIATION = {
 export function describeCell(c: DayCell): string {
   const parts: string[] = [];
   const noShow = c.flags.includes("no_show_confirmed");
+  const trip = isCreditedTrip(c);
+  const hours = dayHours(c);
   if (c.status) parts.push(STATUS[c.status].label);
-  if (c.status === "business_trip") parts.push("часы исключены из зачёта");
+  if (trip) parts.push(`зачтено ${clock(hours.result)} при 100%`);
   if (c.plan?.kind === "work") parts.push(`план ${clock(c.plan.start)}–${clock(c.plan.end)}`);
   else if (c.plan?.kind === "off") parts.push("выходной по плану");
   else if (c.plan?.kind === "note") parts.push(`план: «${c.plan.note ?? ""}»`);
   if (c.fact) {
-    parts.push(`факт ${c.fact.intervals.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ")}`);
-    parts.push(`часов ${clock(c.fact.worked_sec)}`);
-    if (c.fact.efficiency !== null && c.fact.efficiency !== undefined) parts.push(`эффективность ${c.fact.efficiency}%`);
+    const intervals = c.fact.intervals.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ");
+    parts.push(`${trip ? "по дейлику" : "факт"} ${intervals}`);
+    if (!trip) {
+      parts.push(`часов ${clock(hours.worked)}`);
+      if (hours.efficiency !== null) parts.push(`эффективность ${hours.efficiency}%`);
+    }
   } else if (noShow) parts.push(`подтверждён невыход, в опозданиях ${clock(c.late_sec)}`);
   else if (c.state === "missing") parts.push("нет дейлика");
   else if (c.state === "pending") parts.push("дейлик ещё не пришёл");

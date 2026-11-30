@@ -94,6 +94,24 @@ test("профиль: прошлые месяцы, выбор месяца и в
   await expect(page.getByLabel("Начало периода")).toBeVisible();
 });
 
+test("условия оплаты: изменение оклада не передаёт норму и ставку другого месяца", async ({ page }) => {
+  const people = await (await page.request.get("/api/v1/employees")).json();
+  const person = people[0];
+  const path = `/api/v1/admin/employees/${person.id}`;
+  await page.route(`**${path}`, (route) => route.fulfill({ json: person }));
+  await page.goto(`/admin/employees?edit=${person.id}`);
+  const dialog = page.getByRole("dialog", { name: person.full_name });
+  await dialog.getByLabel("Условия оплаты применять с месяца", { exact: true }).fill("2026-09");
+  await dialog.getByLabel("Оклад, ₽/мес", { exact: true }).fill("71500,25");
+  const request = page.waitForRequest((value) => value.method() === "PUT" && new URL(value.url()).pathname === path);
+  await dialog.getByRole("button", { name: "Сохранить", exact: true }).click();
+  const update = (await request).postDataJSON();
+  expect(update).toMatchObject({ fixed_salary: "71500.25", terms_effective_from: "2026-09-01" });
+  expect(update).not.toHaveProperty("monthly_norm_minutes");
+  expect(update).not.toHaveProperty("hourly_rate");
+  await expect(dialog).toBeHidden();
+});
+
 test("отделы: фильтр недели, месяца и финансов", async ({ page }) => {
   const request = page.request;
   const people = await (await request.get("/api/v1/employees")).json();
