@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from teamtime.calc import DayRules, FactInput, PlanInput, compute_day
+from teamtime.calc import DayRules, FactInput, PlanInput, StatusKind, compute_day
 from teamtime.db.models import Daily, DailyTask
 from teamtime.parsing import Interval, PlanDayKind
 from teamtime.schemas import EmployeeBrief
@@ -112,3 +112,16 @@ def test_no_show_counts_as_lateness_without_inventing_arrival_or_daily() -> None
     result = period_highlights([missed], PEOPLE, TODAY)
     assert result.largest_lateness and result.largest_lateness.value_sec == 8 * 3600
     assert result.earliest_start is None and result.reported_days == 0
+
+
+def test_trip_credit_does_not_replace_work_duration_in_highlights() -> None:
+    with_daily = cell(1, 26, ((10, 13),))
+    without_daily = cell(1, 27)
+    for trip in (with_daily, without_daily):
+        trip.result = compute_day(
+            trip.day, None, trip.result.fact, StatusKind.BUSINESS_TRIP, DayRules(), TODAY
+        )
+    result = period_highlights([with_daily, without_daily], PEOPLE, TODAY)
+    assert result.reported_days == 1
+    assert result.worked_sec == result.average_day_sec == 3 * 3600
+    assert result.longest_day and result.longest_day.value_sec == 3 * 3600

@@ -71,6 +71,89 @@ async def test_full_salary_historical_rate_and_overtime_match_month(client, make
     }
 
 
+async def test_fixed_salary_is_versioned_separately_from_rate_and_norm(admin):
+    employee = {
+        "full_name": "Иванов Иван Иванович",
+        "short_name": "Иванов И.И.",
+        "monthly_norm_minutes": 80 * 60,
+        "hourly_rate": "500.00",
+        "fixed_salary": "63000.25",
+        "terms_effective_from": "2026-10-01",
+    }
+    created = await admin.post("/admin/employees", json=employee, headers=ADMIN_HEADERS)
+    assert created.status_code == 201, created.text
+    employee_id = created.json()["id"]
+    path = f"/admin/employees/{employee_id}"
+
+    old_client = {key: value for key, value in employee.items() if key != "fixed_salary"}
+    for body in (
+        {**old_client, "hourly_rate": "600.00", "terms_effective_from": "2026-11-01"},
+        {**employee, "fixed_salary": "65000.00", "terms_effective_from": "2026-12-01"},
+    ):
+        updated = await admin.put(path, json=body, headers=ADMIN_HEADERS)
+        assert updated.status_code == 200, updated.text
+    names = {key: employee[key] for key in ("full_name", "short_name")}
+    updated = await admin.put(
+        path,
+        json={**names, "about": "Обновили карточку", "terms_effective_from": "2026-11-01"},
+        headers=ADMIN_HEADERS,
+    )
+    assert updated.status_code == 200, updated.text
+    november = (await admin.get("/finances/2026/11")).json()["rows"][0]
+    assert november["amounts"]["salary"] == "63000.25"
+    assert november["summary"]["hourly_rate"] == "600.00"
+    updated = await admin.put(
+        path,
+        json={**old_client, "hourly_rate": "800.00", "terms_effective_from": "2026-11-01"},
+        headers=ADMIN_HEADERS,
+    )
+    assert updated.status_code == 200, updated.text
+
+    for month, salary, rate, norm in (
+        (10, "63000.25", "500.00", 88),
+        (11, "63000.25", "800.00", 79),
+        (12, "65000.00", "500.00", 88),
+    ):
+        row = (await admin.get(f"/finances/2026/{month}")).json()["rows"][0]
+        assert row["amounts"]["salary"] == salary
+        assert row["summary"]["hourly_rate"] == rate
+        assert row["summary"]["norm_sec"] == norm * 3600
+
+    updated = await admin.put(
+        path,
+        json={**names, "fixed_salary": "0", "terms_effective_from": "2027-01-01"},
+        headers=ADMIN_HEADERS,
+    )
+    assert updated.status_code == 200, updated.text
+    january = (await admin.get("/finances/2027/1")).json()["rows"][0]
+    assert january["amounts"]["salary"] == "0.00"
+    assert january["summary"]["hourly_rate"] == "500.00"
+    assert january["summary"]["contract_norm_sec"] == 80 * 3600
+    history = (await admin.get("/admin/calculation-history")).json()["terms"]
+    assert [r["fixed_salary"] for r in history if r["employee_id"] == employee_id][:4] == [
+        "0.00",
+        "65000.00",
+        "63000.25",
+        "63000.25",
+    ]
+
+
+async def test_default_salary_uses_stored_rate_precision(admin):
+    response = await admin.post(
+        "/admin/employees",
+        json={
+            "full_name": "Иванов Иван Иванович",
+            "short_name": "Иванов И.И.",
+            "monthly_norm_minutes": 80 * 60,
+            "hourly_rate": "500.009",
+        },
+        headers=ADMIN_HEADERS,
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["hourly_rate"] == "500.01"
+    assert response.json()["fixed_salary"] == "40000.80"
+
+
 async def test_bonus_retry_edit_conflict_cancel_and_audit(admin, maker):
     async with maker() as session:
         employee = await f.employee(session)

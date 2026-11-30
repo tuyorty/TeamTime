@@ -264,7 +264,7 @@ async def send_check(
     if pending:
         text += "\n\n⚠️ Есть сообщения с вопросами. Откройте /fix, чтобы проверить их."
     cell = (await load_cells(session, settings, today, today, [employee.id]))[employee.id, today]
-    if "no_show_confirmed" not in cell.result.flags:
+    if not {"no_show_confirmed", "business_trip_credited"}.intersection(cell.result.flags):
         text += "\n\nЗаполнить дейлик: /daily"
     await display_report(message, text, settings, "day", today, employee.id)
 

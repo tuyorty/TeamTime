@@ -14,6 +14,8 @@ from fractions import Fraction
 from teamtime.calc.duration import Seconds
 from teamtime.parsing.types import SECONDS_PER_DAY, Interval, PlanDayKind
 
+BUSINESS_TRIP_CREDIT_SECONDS = 8 * 3600
+
 
 class StatusKind(StrEnum):
     """Статус дня, который задают вручную (админ или сотрудник через бота)."""
@@ -52,7 +54,7 @@ class DayState(StrEnum):
     WORKED = "worked"
     """Есть дейлик."""
     ABSENCE = "absence"
-    """Отпуск, больничный, отгул, «не приду» или подтверждённый невыход."""
+    """Отпуск, командировка, больничный, отгул, «не приду» или подтверждённый невыход."""
     OFF = "off"
     """Выходной по плану, по календарю или праздник."""
     MISSING = "missing"
@@ -174,9 +176,9 @@ class DayResult:
     status: StatusKind | None
 
     worked: int | None
-    """Зачтённые часы, секунды; в командировке и при невыходе — 0. None — нет факта."""
+    """Зачтённые часы в секундах: 8 ч за командировку, 0 при невыходе."""
     result: Seconds | None
-    """Итог = Часы × e%. None — нет дейлика или не указана эффективность."""
+    """Итог с эффективностью; часы командировки засчитываются при 100%."""
     late: int | None
     """Опоздание либо часы подтверждённого невыхода, секунды. None — не применимо."""
     early_leave: int | None
@@ -224,19 +226,20 @@ def compute_day(
     effective_plan = None if cancels else plan
     planned_work = effective_plan is not None and effective_plan.has_time and not holiday
 
-    excluded = status is StatusKind.BUSINESS_TRIP
-    worked = (0 if excluded else fact.worked_seconds) if fact else None
-    result: Seconds | None = None
-    if fact is not None:
-        if excluded:
-            result = Fraction(0)
-        elif fact.effective_seconds is not None:
-            result = fact.effective_seconds
+    business_trip = status is StatusKind.BUSINESS_TRIP
+    worked: int | None
+    result: Seconds | None
+    if business_trip:
+        # Статус даёт фиксированный зачёт за календарный день; дейлик хранится как источник.
+        worked, result = BUSINESS_TRIP_CREDIT_SECONDS, Fraction(BUSINESS_TRIP_CREDIT_SECONDS)
+    else:
+        worked = fact.worked_seconds if fact else None
+        result = fact.effective_seconds if fact else None
 
     late = early = under = None
     flags: list[str] = []
-    if excluded:
-        flags.append("business_trip_excluded")
+    if business_trip:
+        flags.append("business_trip_credited")
     if fact is not None and planned_work and effective_plan is not None:
         assert effective_plan.start is not None
         assert effective_plan.end_abs is not None
@@ -247,7 +250,7 @@ def compute_day(
         for name, value in (("late", late), ("early_leave", early), ("undertime", under)):
             if value:
                 flags.append(name)
-    if fact is not None and fact.effective_seconds is None and not excluded:
+    if fact is not None and fact.effective_seconds is None and not business_trip:
         flags.append("no_efficiency")
     if fact is not None and any(i.crosses_midnight for i in fact.intervals):
         flags.append("overnight")
@@ -258,7 +261,7 @@ def compute_day(
     if no_plan:
         flags.append("no_plan")
 
-    if excluded:
+    if business_trip:
         state = DayState.ABSENCE
     elif fact is not None:
         state = DayState.WORKED

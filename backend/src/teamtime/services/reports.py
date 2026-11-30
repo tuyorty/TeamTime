@@ -79,7 +79,7 @@ from teamtime.services.facts import (
 )
 from teamtime.services.fund_time_view import adapt
 from teamtime.services.highlights import highlights_for
-from teamtime.services.history import settings_at, terms_at
+from teamtime.services.history import salary_for, settings_at, terms_at
 from teamtime.services.settings import AppSettings
 
 MONTHS = (
@@ -139,6 +139,7 @@ def fact_out(daily: Daily, result_sec: int | None, arrival_start: int | None = N
 def cell_out(cell: DayCell) -> DayCellOut:
     r = cell.result
     plan, daily = cell.plan, cell.daily
+    raw_result = r.fact.effective_seconds if r.fact is not None else None
     return DayCellOut(
         date=cell.day,
         state=r.state,
@@ -151,10 +152,12 @@ def cell_out(cell: DayCell) -> DayCellOut:
         else None,
         plan=plan_out(cell.plan_day) if cell.plan_day else None,
         fact=fact_out(
-            daily, truncate_seconds(r.result) if r.result is not None else None, r.arrival_start
+            daily, truncate_seconds(raw_result) if raw_result is not None else None, r.arrival_start
         )
         if daily
         else None,
+        worked_sec=r.worked,
+        result_sec=truncate_seconds(r.result) if r.result is not None else None,
         late_sec=r.late,
         early_leave_sec=r.early_leave,
         undertime_sec=r.undertime,
@@ -218,6 +221,17 @@ def day_totals(day: date, cells: Sequence[DayCell]) -> DayTotals:
 
 def brief(e: Employee) -> EmployeeBrief:
     return EmployeeBrief.model_validate(e)
+
+
+def employee_out(employee: Employee, terms: EmployeeTerms | None = None) -> EmployeeOut:
+    conditions = terms if terms is not None else employee
+    return EmployeeOut.model_validate(employee).model_copy(
+        update={
+            "monthly_norm_minutes": conditions.monthly_norm_minutes,
+            "hourly_rate": conditions.hourly_rate,
+            "fixed_salary": salary_for(conditions),
+        }
+    )
 
 
 # --- неделя --------------------------------------------------------------------------------
@@ -312,6 +326,8 @@ def summary_out(m: MonthSummary) -> MonthSummaryOut:
         total_sec=truncate_seconds(m.total),
         norm_sec=truncate_seconds(m.norm),
         contract_norm_sec=truncate_seconds(m.contract_norm),
+        base_norm_sec=truncate_seconds(m.base_norm),
+        norm_basis=m.norm_basis,
         norm_reduction_sec=truncate_seconds(m.norm_reduction),
         norm_working_days=m.norm_working_days,
         norm_excluded_days=m.norm_excluded_days,
@@ -420,14 +436,7 @@ async def month_report(
         ]
         rows.append(
             MonthRow(
-                employee=EmployeeOut.model_validate(e).model_copy(
-                    update={
-                        "monthly_norm_minutes": conditions[e.id].monthly_norm_minutes,
-                        "hourly_rate": conditions[e.id].hourly_rate,
-                    }
-                )
-                if e.id in conditions
-                else EmployeeOut.model_validate(e),
+                employee=employee_out(e, conditions.get(e.id)),
                 summary=await adapt(session, e.id, first, summary_out(summary)),
                 late_days=late_days,
                 weeks=_weeks(ecells),
@@ -798,14 +807,7 @@ async def employee_report(
         )
     )
     return EmployeeDetailOut(
-        employee=EmployeeOut.model_validate(employee).model_copy(
-            update={
-                "monthly_norm_minutes": conditions[employee.id].monthly_norm_minutes,
-                "hourly_rate": conditions[employee.id].hourly_rate,
-            }
-            if employee.id in conditions
-            else {}
-        ),
+        employee=employee_out(employee, conditions.get(employee.id)),
         upcoming_absence=upcoming,
         identities=[IdentityOut.model_validate(i) for i in identities],
         start=start,

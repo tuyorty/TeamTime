@@ -9,7 +9,14 @@ import pytest
 from teamtime.bot.feedback import fix_link
 from teamtime.bot.handlers.private import parse_range
 from teamtime.bot.replies import report_parts
-from teamtime.bot.texts import format_month, format_reminder, format_today, plural
+from teamtime.bot.texts import (
+    format_day_summary,
+    format_employee_day,
+    format_month,
+    format_reminder,
+    format_today,
+    plural,
+)
 from teamtime.schemas import DayCellOut, EmployeeBrief, MonthSummaryOut, TodayOut, TodayRow
 
 
@@ -30,8 +37,10 @@ def test_month_text_mentions_bonus_and_truncation() -> None:
         late_count=3,
         penalty_sec=20742,
         total_sec=459300,
-        norm_sec=80 * 3600,
+        norm_sec=87 * 3600,
         contract_norm_sec=160 * 3600,
+        base_norm_sec=167 * 3600,
+        norm_basis="production_calendar",
         norm_reduction_sec=80 * 3600,
         norm_working_days=20,
         norm_excluded_days=10,
@@ -43,15 +52,69 @@ def test_month_text_mentions_bonus_and_truncation() -> None:
         days_missing=1,
         days_no_plan=0,
         days_without_efficiency=0,
-        statuses={},
+        statuses={"business_trip": 2},
     )
     text = format_month("Иванов И.И.", "Октябрь 2026", s)
     assert "Штраф за месяц: <b>5:45</b>" in text
     assert "премия 29 739,58 ₽" in text
     assert "Без дейлика: 1 день" in text
     assert "усечены до минут" in text
-    assert "Норма: 160:00 − 80:00 = 80:00" in text
+    assert "Норма по производственному календарю: 167:00" in text
+    assert "Норма: 167:00 − 80:00 = 87:00" in text
     assert "10 из 20 рабочих дней. Оклад сохраняется." in text
+    assert "Командировка: 2 дня по 8 часов" in text
+    assert "По дейликам и командировкам: <b>150:00</b>" in text
+
+
+def test_trip_appears_in_day_summary_and_personal_day_without_daily() -> None:
+    day = date(2026, 11, 8)
+    cell = DayCellOut(
+        date=day,
+        state="absence",
+        status="business_trip",
+        status_label="Командировка",
+        status_note=None,
+        plan=None,
+        fact=None,
+        worked_sec=8 * 3600,
+        result_sec=8 * 3600,
+        late_sec=None,
+        early_leave_sec=None,
+        undertime_sec=None,
+        no_plan=False,
+        flags=["business_trip_credited"],
+        source={},
+    )
+    row = TodayRow(
+        employee=EmployeeBrief(
+            id=1,
+            full_name="Вымышленный",
+            short_name="Тест",
+            position="",
+            color="",
+            is_active=True,
+        ),
+        cell=cell,
+        presence="absent",
+        daily_overdue=False,
+    )
+    summary = format_day_summary(
+        TodayOut(
+            date=day,
+            now_sec=0,
+            worked_sec=8 * 3600,
+            rows=[row],
+            counts={"absent": 1},
+            feed=[],
+            week_pulse=[],
+        )
+    )
+    assert "Прислали дейлик: <b>0</b>" in summary
+    assert "Тест — <b>8:00</b> при 100%" in summary
+    assert "8:00</b> · с командировками" in summary
+    personal = format_employee_day(row, day)
+    assert "командировка · <b>8:00</b> в зачёт при 100%" in personal
+    assert "00:00" not in personal
 
 
 def test_fix_link() -> None:

@@ -65,6 +65,12 @@ def plan_text(cell: DayCellOut) -> str:
 
 def fact_text(cell: DayCellOut) -> str:
     fact = cell.fact
+    if cell.status is StatusKind.BUSINESS_TRIP:
+        credit = f"командировка · <b>{format_hm(cell.result_sec)}</b> в зачёт при 100%"
+        if fact:
+            intervals = "; ".join(span(start, end) for start, end in fact.intervals)
+            return f"{credit} · дейлик: {short_text(intervals, 240)}"
+        return credit
     if fact is None:
         if "no_show_confirmed" in cell.flags:
             return "невыход подтверждён администратором"
@@ -76,8 +82,6 @@ def fact_text(cell: DayCellOut) -> str:
             DayState.OFF: "выходной",
         }.get(cell.state, "—")
     intervals = "; ".join(span(start, end) for start, end in fact.intervals)
-    if cell.status is StatusKind.BUSINESS_TRIP:
-        return f"{intervals} · командировка, часы исключены из зачёта"
     return f"{intervals} · <b>{format_hm(fact.worked_sec)}</b>"
 
 
@@ -148,6 +152,7 @@ def format_day_summary(report: TodayOut) -> str:
         and row.presence not in {"absent", "off"}
     ]
     received = [row for row in report.rows if row.cell.fact]
+    trips = [row for row in report.rows if row.cell.status is StatusKind.BUSINESS_TRIP]
     late = [row for row in received if row.cell.late_sec]
     no_shows = [row for row in report.rows if "no_show_confirmed" in row.cell.flags]
     lines = [
@@ -155,7 +160,8 @@ def format_day_summary(report: TodayOut) -> str:
         "",
         f"Прислали дейлик: <b>{len(received)}</b>",
         f"Пока без дейлика: <b>{len(waiting)}</b>",
-        f"Отработано командой: <b>{format_hm(report.worked_sec)}</b>",
+        f"Отработано командой: <b>{format_hm(report.worked_sec)}</b>"
+        + (" · с командировками" if trips else ""),
         f"Опоздания по дейликам: <b>{len(late)}</b>",
     ]
     if waiting:
@@ -181,6 +187,15 @@ def format_day_summary(report: TodayOut) -> str:
             ),
             "<i>Штрафное время рассчитывается по месячной шкале.</i>",
         ]
+    if trips:
+        lines += [
+            "",
+            "<b>Командировки</b>",
+            *(
+                f"• {_name(row.employee)} — <b>{format_hm(row.cell.result_sec)}</b> при 100%"
+                for row in trips
+            ),
+        ]
     if received:
         lines += ["", "<b>✅ Присланные дейлики</b>"]
         for row in received:
@@ -193,10 +208,11 @@ def format_day_summary(report: TodayOut) -> str:
             )
             lines.append(
                 f"• <b>{_name(row.employee)}</b> — "
+                + f"{format_hm(fact.worked_sec)}{efficiency}"
                 + (
-                    "командировка, часы исключены из зачёта"
+                    " · по дейлику, зачёт по командировке выше"
                     if row.cell.status is StatusKind.BUSINESS_TRIP
-                    else f"{format_hm(fact.worked_sec)}{efficiency}"
+                    else ""
                 )
             )
     return "\n".join(lines)
@@ -213,7 +229,7 @@ def format_day(report: TodayOut, today: date) -> str:
     ]
     for row in report.rows:
         lines += ["", f"<b>{_name(row.employee)}</b>", f"План: {plan_text(row.cell)}"]
-        if report.date < today or row.cell.fact:
+        if report.date < today or row.cell.fact or row.cell.status is StatusKind.BUSINESS_TRIP:
             lines.append(f"Факт: {fact_text(row.cell)}")
     if not report.rows:
         lines += ["", "Активных сотрудников пока нет."]
@@ -230,11 +246,11 @@ def format_employee_day(row: TodayRow, today: date) -> str:
         "",
         f"План: <b>{plan_text(cell)}</b>",
     ]
-    if cell.date <= today or cell.fact:
+    if cell.date <= today or cell.fact or cell.status is StatusKind.BUSINESS_TRIP:
         lines.append(f"Факт: {fact_text(cell)}")
     else:
         lines.append("Рабочий день ещё не наступил.")
-    if cell.fact:
+    if cell.fact and cell.status is not StatusKind.BUSINESS_TRIP:
         efficiency = cell.fact.efficiency
         lines.append(
             f"Эффективность: <b>{efficiency}%</b> · с её учётом "
@@ -280,9 +296,13 @@ def format_my_week(week: WeekOut, row: WeekRow) -> str:
             f"<b>{WEEKDAYS_CAP[cell.date.weekday()]} · {cell.date:%d.%m}</b>",
             f"План: {plan_text(cell)}",
         ]
-        if cell.date <= week.today or cell.fact:
+        if cell.date <= week.today or cell.fact or cell.status is StatusKind.BUSINESS_TRIP:
             lines.append(f"Факт: {fact_text(cell)}")
-        if cell.fact and cell.fact.efficiency is not None:
+        if (
+            cell.fact
+            and cell.fact.efficiency is not None
+            and cell.status is not StatusKind.BUSINESS_TRIP
+        ):
             lines.append(
                 f"Эффективность: <b>{cell.fact.efficiency}%</b> · "
                 f"с её учётом {format_hm(cell.fact.result_sec)}"
@@ -346,6 +366,10 @@ def format_month(name: str, label: str, summary: MonthSummaryOut) -> str:
     progress = round(summary.norm_progress * 100)
     filled = max(0, min(10, round(summary.norm_progress * 10)))
     bar = "▰" * filled + "▱" * (10 - filled)
+    trip_days = summary.statuses.get(StatusKind.BUSINESS_TRIP.value, 0)
+    worked_label = "По дейликам"
+    if trip_days and not summary.fund_model:
+        worked_label = "По дейликам и командировкам"
     lines = [
         f"📊 <b>{short_text(label)}</b>",
         short_text(name, 100),
@@ -354,20 +378,31 @@ def format_month(name: str, label: str, summary: MonthSummaryOut) -> str:
         f"{bar}  {progress}% нормы",
         "",
         "<b>⏱ Рабочее время</b>",
-        f"По дейликам: <b>{format_hm(summary.worked_sec)}</b>",
+        f"{worked_label}: <b>{format_hm(summary.worked_sec)}</b>",
         f"С учётом эффективности: <b>{format_hm(summary.result_sec)}</b>",
         "",
         "<b>⚠️ Опоздания и штраф</b>",
         f"Опозданий: {summary.late_count} · всего {format_hm(summary.late_total_sec)}",
         f"Штраф за месяц: <b>{format_hm(summary.penalty_sec)}</b>",
     ]
+    if summary.norm_basis == "production_calendar" and not summary.fund_model:
+        lines += ["", f"Норма по производственному календарю: {format_hm(summary.base_norm_sec)}"]
     if summary.norm_excluded_days and not summary.fund_model:
+        base = summary.base_norm_sec
+        if base is None:
+            base = summary.contract_norm_sec
         lines += [
             "",
-            f"Норма: {format_hm(summary.contract_norm_sec)} − "
+            f"Норма: {format_hm(base)} − "
             f"{format_hm(summary.norm_reduction_sec)} = {format_hm(summary.norm_sec)}",
-            f"Отпуск и командировки: {summary.norm_excluded_days} из "
+            f"Отпуск: {summary.norm_excluded_days} из "
             f"{summary.norm_working_days} рабочих дней. Оклад сохраняется.",
+        ]
+    if trip_days and not summary.fund_model:
+        lines += [
+            "",
+            f"Командировка: {trip_days} {plural(trip_days, 'день', 'дня', 'дней')} "
+            "по 8 часов в зачёт при 100%. Норма сохраняется.",
         ]
     if summary.fund_model:
         if summary.calculation_ready and summary.fund_salary is not None:

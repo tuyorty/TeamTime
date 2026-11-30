@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
 from typing import Any
 
@@ -16,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from teamtime.calc import StatusKind
+from teamtime.calc.month import KOPECK
 from teamtime.core import clock
 from teamtime.db.models import (
     Daily,
@@ -451,6 +453,7 @@ def _employee_snapshot(e: Employee) -> dict[str, Any]:
         "has_photo": bool(e.avatar_url),
         "monthly_norm_minutes": e.monthly_norm_minutes,
         "hourly_rate": str(e.hourly_rate),
+        "fixed_salary": str(e.fixed_salary) if e.fixed_salary is not None else None,
         "color": e.color,
         "is_active": e.is_active,
     }
@@ -459,11 +462,19 @@ def _employee_snapshot(e: Employee) -> dict[str, Any]:
 async def save_employee(
     session: AsyncSession, data: dict[str, Any], *, actor: str, employee: Employee | None = None
 ) -> Employee:
-    from teamtime.services.history import default_effective_month, record_terms
+    from teamtime.services.history import default_effective_month, record_terms, salary_for
     from teamtime.services.settings import load_settings
 
     data = dict(data)
     effective_from = data.pop("terms_effective_from", None)
+    salary = data.pop("fixed_salary", None)
+    if "hourly_rate" in data:
+        data["hourly_rate"] = Decimal(str(data["hourly_rate"])).quantize(
+            KOPECK, rounding=ROUND_HALF_UP
+        )
+    edited_terms = {"monthly_norm_minutes", "hourly_rate"} & data.keys()
+    if salary is not None:
+        edited_terms.add("fixed_salary")
     key = short_name_key(data["short_name"])
     clash = await session.scalar(select(Employee).where(Employee.match_key == key))
     if clash is not None and (employee is None or clash.id != employee.id):
@@ -473,10 +484,12 @@ async def save_employee(
         employee = Employee(match_key=key, **data)
         session.add(employee)
     else:
+        employee.fixed_salary = salary_for(employee)
         for field, value in data.items():
             setattr(employee, field, value)
         employee.match_key = key
     await session.flush()
+    employee.fixed_salary = salary.quantize(KOPECK) if salary is not None else salary_for(employee)
     try:
         await record_terms(
             session,
@@ -484,6 +497,7 @@ async def save_employee(
             before,
             effective_from or default_effective_month(await load_settings(session)),
             actor,
+            edited_terms=edited_terms,
         )
     except ValueError as exc:
         raise EditError(str(exc)) from exc

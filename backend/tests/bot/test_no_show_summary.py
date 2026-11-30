@@ -32,9 +32,8 @@ def test_confirmed_no_show_has_no_reminder_deadline_and_is_absent():
     assert _presence(cell, 19 * 3600) == "absent"
 
 
-@pytest.mark.parametrize("confirmed", [True, False])
-async def test_check_does_not_ask_confirmed_no_show_to_fill_daily(monkeypatch, confirmed):
-    flags = ["no_show_confirmed"] if confirmed else []
+@pytest.mark.parametrize("flags", [[], ["no_show_confirmed"], ["business_trip_credited"]])
+async def test_check_offers_daily_only_when_needed(monkeypatch, flags):
     cell = SimpleNamespace(result=SimpleNamespace(flags=flags))
     monkeypatch.setattr(personal, "own_employee", AsyncMock(return_value=SimpleNamespace(id=1)))
     monkeypatch.setattr(personal, "report_text", AsyncMock(return_value="Итоги дня"))
@@ -46,4 +45,4 @@ async def test_check_does_not_ask_confirmed_no_show_to_fill_daily(monkeypatch, c
     session.scalar.return_value = None
     await personal.send_check(SimpleNamespace(), session, AppSettings(), SimpleNamespace(id=501))
     text = display.await_args.args[1]
-    assert ("Заполнить дейлик: /daily" in text) is not confirmed
+    assert ("Заполнить дейлик: /daily" in text) == (not flags)

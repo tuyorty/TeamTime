@@ -48,6 +48,43 @@ def test_free_text_mention_of_vacation_is_not_an_absence():
     assert result.status is None
 
 
+@pytest.mark.parametrize(
+    ("on", "plan", "rules", "daily"),
+    [
+        (DAY, work("10:00-18:00"), RULES, fact("12:00-15:30", e=None)),
+        (DAY, None, DayRules(holidays=frozenset({DAY})), None),
+        (date(2026, 11, 1), off(), RULES, None),
+    ],
+)
+def test_business_trip_credits_eight_hours_once_on_each_marked_day(on, plan, rules, daily):
+    result = compute_day(on, plan, daily, StatusKind.BUSINESS_TRIP, rules, TODAY)
+
+    assert result.state is DayState.ABSENCE
+    assert result.fact is daily
+    assert result.worked == result.result == 8 * 3600
+    assert result.planned is result.late is result.early_leave is result.undertime is None
+    expected_arrival = daily.start if daily else None
+    assert result.arrival_start == expected_arrival
+    assert result.flags == ("business_trip_credited",)
+
+
+def test_business_trip_credits_hours_when_older_no_show_conflicts():
+    result = compute_day(
+        DAY,
+        off(),
+        None,
+        StatusKind.BUSINESS_TRIP,
+        RULES,
+        TODAY,
+        confirmed_no_show_seconds=8 * 3600,
+    )
+
+    assert result.worked == result.result == 8 * 3600
+    assert result.late is None
+    assert "no_show_conflict" in result.flags
+    assert "no_show_confirmed" not in result.flags
+
+
 def day(plan=None, f=None, status=None, rules=RULES, on=DAY, today=TODAY):
     return compute_day(on, plan, f, status, rules, today)
 

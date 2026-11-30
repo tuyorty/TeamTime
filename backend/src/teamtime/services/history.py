@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from teamtime.calc.month import overtime_bonus
 from teamtime.core import clock
 from teamtime.db.models import CalculationVersion, Employee, EmployeeTerms
 
@@ -118,9 +120,11 @@ async def record_terms(
     before: dict[str, Any] | None,
     effective_from: date,
     actor: str,
+    *,
+    edited_terms: set[str],
 ) -> None:
     if effective_from.day != 1 or not BASE_DATE <= effective_from <= date(2100, 12, 1):
-        raise ValueError("Для нормы и ставки укажите первый день месяца в диапазоне 2000–2100")
+        raise ValueError("Для условий оплаты укажите первый день месяца в диапазоне 2000–2100")
     rows = list(
         await session.scalars(select(EmployeeTerms).where(EmployeeTerms.employee_id == employee.id))
     )
@@ -129,15 +133,32 @@ async def record_terms(
         key=lambda row: row.effective_from,
         default=None,
     )
+    # При правке части условий сохраняем остальные значения именно для выбранного месяца.
+    norm = (
+        applicable.monthly_norm_minutes
+        if applicable is not None and "monthly_norm_minutes" not in edited_terms
+        else employee.monthly_norm_minutes
+    )
+    rate = (
+        applicable.hourly_rate
+        if applicable is not None and "hourly_rate" not in edited_terms
+        else employee.hourly_rate
+    )
+    salary = salary_for(
+        applicable if applicable is not None and "fixed_salary" not in edited_terms else employee
+    )
     if applicable:
         if (
-            applicable.monthly_norm_minutes == employee.monthly_norm_minutes
-            and applicable.hourly_rate == employee.hourly_rate
+            applicable.monthly_norm_minutes == norm
+            and applicable.hourly_rate == rate
+            and salary_for(applicable) == salary
         ):
             return
     elif before and (
         int(before["monthly_norm_minutes"]) == employee.monthly_norm_minutes
         and Decimal(str(before["hourly_rate"])) == employee.hourly_rate
+        and before["fixed_salary"] is not None
+        and Decimal(before["fixed_salary"]) == salary
     ):
         return
     if not rows:
@@ -149,6 +170,11 @@ async def record_terms(
                 if before
                 else employee.monthly_norm_minutes,
                 hourly_rate=Decimal(str(before["hourly_rate"])) if before else employee.hourly_rate,
+                fixed_salary=(
+                    Decimal(before["fixed_salary"]) if before["fixed_salary"] is not None else None
+                )
+                if before
+                else salary,
                 created_by=actor,
             )
         )
@@ -159,16 +185,18 @@ async def record_terms(
         )
     )
     if existing:
-        existing.monthly_norm_minutes = employee.monthly_norm_minutes
-        existing.hourly_rate = employee.hourly_rate
+        existing.monthly_norm_minutes = norm
+        existing.hourly_rate = rate
+        existing.fixed_salary = salary
         existing.created_by = actor
     else:
         session.add(
             EmployeeTerms(
                 employee_id=employee.id,
                 effective_from=effective_from,
-                monthly_norm_minutes=employee.monthly_norm_minutes,
-                hourly_rate=employee.hourly_rate,
+                monthly_norm_minutes=norm,
+                hourly_rate=rate,
+                fixed_salary=salary,
                 created_by=actor,
             )
         )
@@ -183,6 +211,13 @@ async def terms_at(
         .order_by(EmployeeTerms.effective_from, EmployeeTerms.id)
     )
     return {row.employee_id: row for row in rows}
+
+
+def salary_for(terms: Employee | EmployeeTerms) -> Decimal:
+    """Фиксированный оклад, с расчётом прежней суммы для записей без отдельного значения."""
+    if terms.fixed_salary is not None:
+        return terms.fixed_salary
+    return overtime_bonus(Fraction(terms.monthly_norm_minutes * 60), terms.hourly_rate)
 
 
 def default_effective_month(settings: AppSettings) -> date:

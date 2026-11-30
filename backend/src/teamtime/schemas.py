@@ -39,6 +39,7 @@ class EmployeeBrief(Schema):
 class EmployeeOut(EmployeeBrief):
     monthly_norm_minutes: int
     hourly_rate: Decimal
+    fixed_salary: Decimal | None = None
     match_key: str
     phone: str
     about: str
@@ -65,6 +66,9 @@ class EmployeeIn(BaseModel):
     )
     monthly_norm_minutes: int = Field(160 * 60, ge=0, le=400 * 60)
     hourly_rate: Decimal = Field(Decimal(0), ge=0, le=Decimal(1_000_000))
+    fixed_salary: Decimal | None = Field(
+        None, ge=0, max_digits=12, decimal_places=2, description="Фиксированный оклад в рублях"
+    )
     color: str = Field("", max_length=16)
     is_active: bool = True
 
@@ -173,6 +177,8 @@ class DayCellOut(BaseModel):
     status_note: str | None
     plan: PlanOut | None
     fact: FactOut | None
+    worked_sec: int | None = Field(None, description="Часы в зачёт за день")
+    result_sec: int | None = Field(None, description="Часы в зачёт с учётом эффективности")
     late_sec: int | None = Field(
         description="Опоздание или часы подтверждённого невыхода; None — не применимо"
     )
@@ -257,8 +263,10 @@ class MonthSummaryOut(BaseModel):
     late_count: int
     penalty_sec: int = Field(description="Опоздания(−): штраф по шкале")
     total_sec: int = Field(description="Итого = Часы(e%) − Опоздания(−)")
-    norm_sec: int = Field(description="Норма с учётом отпуска и командировок")
-    contract_norm_sec: int = Field(description="Полная договорная норма для оклада")
+    norm_sec: int = Field(description="Норма с учётом отпуска")
+    contract_norm_sec: int = Field(description="Договорная норма сотрудника")
+    base_norm_sec: int | None = Field(None, description="Норма месяца до вычета отпуска")
+    norm_basis: Literal["production_calendar", "contract"] = "contract"
     norm_reduction_sec: int
     norm_working_days: int
     norm_excluded_days: int

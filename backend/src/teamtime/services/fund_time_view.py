@@ -22,7 +22,13 @@ async def adapt(
     if person is None:
         return summary
     out = summary.model_copy(
-        update={"fund_model": True, "bonus": Decimal(0), "hourly_rate": Decimal(0)}
+        update={
+            "fund_model": True,
+            "bonus": Decimal(0),
+            "hourly_rate": Decimal(0),
+            "base_norm_sec": None,
+            "norm_basis": "contract",
+        }
     )
     stored = await session.get(FundPeriod, month)
     saved = (

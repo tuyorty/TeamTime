@@ -18,7 +18,7 @@ from openpyxl.utils import get_column_letter
 
 from teamtime.calc import STATUS_LABELS, StatusKind
 from teamtime.calc.duration import format_hm
-from teamtime.schemas import DayCellOut, MonthOut, WeekOut
+from teamtime.schemas import DayCellOut, MonthOut, MonthSummaryOut, WeekOut
 
 WEEKDAYS = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
 DURATION_FMT = "[h]:mm"
@@ -48,6 +48,23 @@ def _plan_text(c: DayCellOut) -> str:
     return f"{format_hm(c.plan.start)}–{format_hm(c.plan.end)}"
 
 
+def _day_credit(c: DayCellOut) -> tuple[Duration | None, int | None, Duration | None]:
+    """Рабочие часы, эффективность и зачёт для экспорта одного дня."""
+    if c.status is StatusKind.BUSINESS_TRIP:
+        return (
+            Duration(c.worked_sec) if c.worked_sec is not None else None,
+            100,
+            Duration(c.result_sec) if c.result_sec is not None else None,
+        )
+    if c.fact is None:
+        return None, None, None
+    return (
+        Duration(c.fact.worked_sec),
+        c.fact.efficiency,
+        Duration(c.fact.result_sec) if c.fact.result_sec is not None else None,
+    )
+
+
 def day_rows(name: str, position: str, cells: Sequence[DayCellOut]) -> list[list[Any]]:
     rows = []
     for c in cells:
@@ -61,9 +78,7 @@ def day_rows(name: str, position: str, cells: Sequence[DayCellOut]) -> list[list
             TimeOfDay(f.start) if f else None,
             TimeOfDay(f.end) if f else None,
             "; ".join(f"{format_hm(a)}–{format_hm(b)}" for a, b in f.intervals) if f else "",
-            Duration(0 if c.status is StatusKind.BUSINESS_TRIP else f.worked_sec) if f else None,
-            f.efficiency if f else None,
-            Duration(f.result_sec) if f and f.result_sec is not None else None,
+            *_day_credit(c),
             Duration(c.late_sec) if c.late_sec else None,
             "Подтверждённый невыход" if "no_show_confirmed" in c.flags
             else STATUS_LABELS[c.status] if c.status else "",
@@ -86,12 +101,27 @@ def week_day_rows(week: WeekOut) -> list[list[Any]]:
     ]
 
 
+NORM_BASIS_HEADER = ("Базовая норма месяца", "Источник нормы")
+
+
+def norm_basis_values(summary: MonthSummaryOut) -> tuple[Duration, str]:
+    if summary.fund_model:
+        return Duration(summary.contract_norm_sec), "Календарь фонда"
+    base = summary.base_norm_sec if summary.base_norm_sec is not None else summary.contract_norm_sec
+    label = (
+        "Производственный календарь"
+        if summary.norm_basis == "production_calendar"
+        else "Договорная норма"
+    )
+    return Duration(base), label
+
+
 def month_summary_rows(month: MonthOut) -> tuple[list[str], list[list[Any]]]:
     header = [
         "Сотрудник", "Должность", "Часы(+)", "Часы(e%)", "Опоздания(−)", "Итого", "Норма",
         "Выполнение нормы", "Опозданий, дней", "Сумма опозданий", "Переработка",
         "Ставка, ₽/ч", "Премия, ₽", "Договорная норма", "Снижение нормы",
-        "Рабочих дней месяца", "Исключено рабочих дней",
+        "Рабочих дней месяца", "Исключено рабочих дней", *NORM_BASIS_HEADER,
     ]  # fmt: skip
     rows = [
         [
@@ -112,6 +142,7 @@ def month_summary_rows(month: MonthOut) -> tuple[list[str], list[list[Any]]]:
             Duration(r.summary.norm_reduction_sec),
             r.summary.norm_working_days,
             r.summary.norm_excluded_days,
+            *norm_basis_values(r.summary),
         ]
         for r in month.rows
     ]
@@ -234,13 +265,14 @@ def week_grid_rows(week: WeekOut) -> tuple[list[str], list[list[Any]]]:
         row: list[Any] = [r.employee.short_name, r.employee.position]
         for c in r.cells:
             f = c.fact
+            status = STATUS_LABELS[c.status] if c.status else ""
             row += [
-                STATUS_LABELS[c.status] if c.status and not f else _plan_text(c),
+                status
+                if status and (not f or c.status is StatusKind.BUSINESS_TRIP)
+                else _plan_text(c),
                 "Невыход" if "no_show_confirmed" in c.flags else TimeOfDay(f.start) if f else None,
                 TimeOfDay(f.end) if f else None,
-                Duration(f.worked_sec) if f else None,
-                f.efficiency if f else None,
-                Duration(f.result_sec) if f and f.result_sec is not None else None,
+                *_day_credit(c),
             ]
         row += [
             Duration(r.totals.worked_sec),

@@ -78,7 +78,6 @@ def period_highlights(
             longest_series = max(longest_series, run)
             previous = day
     comparable = [cell for cell in reported if cell.result.late is not None]
-    worked = sum(cell.result.worked or 0 for cell in reported)
     starts, finishes, durations, lateness = [], [], [], []
     daily_work: dict[date, int] = defaultdict(int)
     participants: dict[date, int] = defaultdict(int)
@@ -88,8 +87,10 @@ def period_highlights(
         occurrence = HighlightOccurrence(date=cell.day, employee=employees[cell.employee_id])
         starts.append((fact.start, occurrence))
         finishes.append((fact.end_abs, occurrence))
-        durations.append((cell.result.worked or 0, occurrence))
-        daily_work[cell.day] += cell.result.worked or 0
+        # Рекорды и среднее описывают дейлики. Фиксированные часы командировки
+        # относятся к зачёту и не подменяют фактическую длительность дня.
+        durations.append((fact.worked_seconds, occurrence))
+        daily_work[cell.day] += fact.worked_seconds
         participants[cell.day] += 1
     for cell in cells:
         if cell.result.late:
@@ -99,10 +100,11 @@ def period_highlights(
                     HighlightOccurrence(date=cell.day, employee=employees[cell.employee_id]),
                 )
             )
+    worked = sum(daily_work.values())
     return PeriodHighlights(
         calendar_off_sec=calendar_off_work,
         evening_night_sec=evening_night,
-        long_days=sum((cell.result.worked or 0) > 10 * 3600 for cell in reported),
+        long_days=sum(duration > 10 * 3600 for duration, _ in durations),
         longest_daily_series=longest_series,
         changed_schedule_days=changed_schedule_days,
         reported_days=len(reported),

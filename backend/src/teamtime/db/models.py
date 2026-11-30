@@ -105,6 +105,7 @@ class Employee(Timestamped, Base):
     avatar_url: Mapped[str] = mapped_column(Text, default="", server_default="")
     monthly_norm_minutes: Mapped[int] = mapped_column(Integer, default=160 * 60)
     hourly_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal(0))
+    fixed_salary: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     color: Mapped[str] = mapped_column(String(16), default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(
@@ -118,6 +119,7 @@ class Employee(Timestamped, Base):
     __table_args__ = (
         CheckConstraint("monthly_norm_minutes >= 0", name="norm_non_negative"),
         CheckConstraint("hourly_rate >= 0", name="rate_non_negative"),
+        CheckConstraint("fixed_salary >= 0", name="salary_non_negative"),
         CheckConstraint("department IN ('software', 'laboratory')", name="employee_department"),
     )
 
@@ -191,7 +193,7 @@ class DailyReminder(Base):
 
 
 class EmployeeTerms(Timestamped, Base):
-    """Норма и ставка с месяца действия; прежние месяцы сохраняют свои условия."""
+    """Оклад, договорная норма и ставка с месяца действия."""
 
     __tablename__ = "employee_terms"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -199,12 +201,14 @@ class EmployeeTerms(Timestamped, Base):
     effective_from: Mapped[date] = mapped_column(Date)
     monthly_norm_minutes: Mapped[int] = mapped_column(Integer)
     hourly_rate: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    fixed_salary: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
     created_by: Mapped[str] = mapped_column(String(100), default="admin")
     __table_args__ = (
         UniqueConstraint("employee_id", "effective_from", name="employee_terms_month"),
         CheckConstraint(
             "monthly_norm_minutes >= 0 AND hourly_rate >= 0", name="terms_non_negative"
         ),
+        CheckConstraint("fixed_salary >= 0", name="salary_non_negative"),
     )
 
 

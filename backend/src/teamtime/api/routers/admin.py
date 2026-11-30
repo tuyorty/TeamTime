@@ -80,13 +80,12 @@ async def create_employee(body: EmployeeIn, session: SessionDep, actor: AdminDep
 async def update_employee(
     employee_id: int, body: EmployeeIn, session: SessionDep, actor: AdminDep
 ) -> EmployeeOut:
-    e = await session.get(Employee, employee_id)
+    e = await session.get(Employee, employee_id, with_for_update={"key_share": True})
     if e is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Сотрудник не найден")
     try:
-        data = body.model_dump()
-        if "department" not in body.model_fields_set:
-            data.pop("department", None)
+        preserve_if_omitted = {"department", "monthly_norm_minutes", "hourly_rate"}
+        data = body.model_dump(exclude=preserve_if_omitted - body.model_fields_set)
         e = await manual.save_employee(session, data, actor=actor, employee=e)
     except manual.EditError as exc:
         raise _bad(exc) from exc

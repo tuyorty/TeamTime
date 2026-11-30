@@ -1,4 +1,4 @@
-"""Оклад за норму, переработки по ставке и ручные премии. Факт выплат не ведётся."""
+"""Оклад в рублях, переработки по ставке и ручные премии."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from teamtime.db.models import Employee, ProjectBonus
 from teamtime.schemas import FinanceAmounts, FinanceOut, FinanceRow, ProjectBonusOut
 from teamtime.services import audit, events, reports
 from teamtime.services.facts import date_range, employees_for_period, load_cells, today_local
-from teamtime.services.history import settings_at, terms_at
+from teamtime.services.history import salary_for, settings_at, terms_at
 from teamtime.services.settings import AppSettings
 
 
@@ -27,9 +27,13 @@ class FinanceError(ValueError):
         self.status = status
 
 
-def amounts(summary: MonthSummary, bonus: Decimal) -> FinanceAmounts:
+def amounts(
+    summary: MonthSummary, bonus: Decimal, *, fixed_salary: Decimal | None = None
+) -> FinanceAmounts:
     """Недоработка не уменьшает оклад; эффективность и опоздания влияют на переработку."""
-    salary = overtime_bonus(summary.contract_norm, summary.hourly_rate)
+    salary = fixed_salary
+    if salary is None:
+        salary = overtime_bonus(summary.contract_norm, summary.hourly_rate)
     return FinanceAmounts(
         salary=salary,
         overtime_pay=summary.bonus,
@@ -76,11 +80,12 @@ async def report(
         grouped[bonus.employee_id].append(bonus)
     rows = []
     for employee in selected:
+        conditions = terms.get(employee.id)
         summary = reports.summarize(
             employee,
             [cells[(employee.id, d)] for d in date_range(first, last)],
             rules,
-            terms.get(employee.id),
+            conditions,
         )
         eb = grouped[employee.id]
         rows.append(
@@ -88,7 +93,9 @@ async def report(
                 employee=reports.brief(employee),
                 summary=reports.summary_out(summary),
                 amounts=amounts(
-                    summary, sum((b.amount for b in eb if b.cancelled_at is None), Decimal("0.00"))
+                    summary,
+                    sum((b.amount for b in eb if b.cancelled_at is None), Decimal("0.00")),
+                    fixed_salary=salary_for(conditions if conditions is not None else employee),
                 ),
                 bonuses=[ProjectBonusOut.model_validate(b) for b in eb],
             )

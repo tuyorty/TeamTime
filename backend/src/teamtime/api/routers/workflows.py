@@ -19,6 +19,7 @@ from teamtime.db.models import (
 )
 from teamtime.schemas import EmployeeBrief, Schema
 from teamtime.services import diagnostics, manual, status_requests
+from teamtime.services.history import salary_for
 
 router = APIRouter(tags=["экраны"])
 
@@ -137,18 +138,12 @@ async def update_notifications(
     )
 
 
-class TermsOut(Schema):
-    effective_from: date
-    monthly_norm_minutes: int
-    hourly_rate: str
-
-
 class HistoryOut(BaseModel):
     calculations: list[dict[str, Any]]
     terms: list[dict[str, Any]]
 
 
-@router.get("/admin/calculation-history", summary="Сохранённые версии правил, норм и ставок")
+@router.get("/admin/calculation-history", summary="Сохранённые правила и условия оплаты")
 async def calculation_history(session: SessionDep, _: AdminReadDep) -> HistoryOut:
     versions = await session.scalars(
         select(CalculationVersion).order_by(CalculationVersion.effective_from.desc())
@@ -169,6 +164,7 @@ async def calculation_history(session: SessionDep, _: AdminReadDep) -> HistoryOu
                 "effective_from": row.effective_from.isoformat(),
                 "monthly_norm_minutes": row.monthly_norm_minutes,
                 "hourly_rate": str(row.hourly_rate),
+                "fixed_salary": str(salary_for(row)),
             }
             for row in terms
         ],

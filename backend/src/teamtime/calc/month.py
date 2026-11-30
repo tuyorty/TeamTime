@@ -12,10 +12,12 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from fractions import Fraction
+from typing import Literal
 
 from teamtime.calc.day import DayResult, DayRules, DayState, StatusKind
 from teamtime.calc.duration import HOUR, Seconds
 from teamtime.calc.penalty import DEFAULT_SCALE, PenaltyScale
+from teamtime.calc.production_calendar import production_month
 
 KOPECK = Decimal("0.01")
 
@@ -35,9 +37,12 @@ class MonthSummary:
     total: Seconds
     """Итого = Часы(e%) − Опоздания(−)."""
     norm: Seconds
-    """Норма после исключения рабочих дней отпуска и командировки."""
+    """Норма после исключения рабочих дней отпуска."""
+    base_norm: Seconds
+    """Норма до отпуска по производственному календарю или договору."""
     contract_norm: Seconds
-    """Полная договорная норма, от которой считается оклад."""
+    """Договорный ориентир часов для определения ставки и расчёта старых окладов."""
+    norm_basis: Literal["production_calendar", "contract"]
     norm_reduction: Seconds
     norm_working_days: int
     norm_excluded_days: int
@@ -77,26 +82,35 @@ def summarize_month(
 ) -> MonthSummary:
     days = list(days)
     contract_norm = Fraction(norm)
+    production_days: dict[date, int] | None = None
     working_days: set[date] = set()
     if days:
         first = days[0].day.replace(day=1)
         if any((d.day.year, d.day.month) != (first.year, first.month) for d in days):
             raise ValueError("Для итога месяца нужны дни одного месяца")
-        working_days = {
-            date(first.year, first.month, n)
-            for n in range(1, calendar.monthrange(first.year, first.month)[1] + 1)
-            if date(first.year, first.month, n).weekday() not in rules.weekly_off
-            and date(first.year, first.month, n) not in rules.holidays
-        }
+        production_days = production_month(first.year, first.month, contract_norm)
+        if production_days is not None:
+            working_days = set(production_days)
+        else:
+            dates = (
+                date(first.year, first.month, n)
+                for n in range(1, calendar.monthrange(first.year, first.month)[1] + 1)
+            )
+            working_days = {
+                d for d in dates if d.weekday() not in rules.weekly_off and d not in rules.holidays
+            }
     excluded_days = {
-        d.day
-        for d in days
-        if d.day in working_days and d.status in {StatusKind.VACATION, StatusKind.BUSINESS_TRIP}
+        d.day for d in days if d.day in working_days and d.status is StatusKind.VACATION
     }
-    reduction = (
-        contract_norm * len(excluded_days) / len(working_days) if working_days else Fraction(0)
-    )
-    effective_norm = contract_norm - reduction
+    if production_days is not None:
+        base_norm = Fraction(sum(production_days.values()))
+        reduction = Fraction(sum(production_days[d] for d in excluded_days))
+    else:
+        base_norm = contract_norm
+        reduction = (
+            base_norm * len(excluded_days) / len(working_days) if working_days else Fraction(0)
+        )
+    effective_norm = base_norm - reduction
     worked = sum((Fraction(d.worked) for d in days if d.worked is not None), Fraction(0))
     result = sum((d.result for d in days if d.result is not None), Fraction(0))
     late_total = sum((Fraction(d.late) for d in days if d.late), Fraction(0))
@@ -113,7 +127,9 @@ def summarize_month(
         penalty=penalty,
         total=total,
         norm=effective_norm,
+        base_norm=base_norm,
         contract_norm=contract_norm,
+        norm_basis="production_calendar" if production_days is not None else "contract",
         norm_reduction=reduction,
         norm_working_days=len(working_days),
         norm_excluded_days=len(excluded_days),
