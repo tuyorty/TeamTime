@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from aiogram import Bot, Dispatcher
+from aiogram.exceptions import TelegramBadRequest
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.methods import DeleteMessage, EditMessageText, SendMessage, SetMessageReaction
 from aiohttp_socks import ProxyTimeoutError
@@ -30,7 +31,7 @@ from teamtime.db.models import (
     StatusRequest,
     TopicBinding,
 )
-from teamtime.parsing import MessageKind
+from teamtime.parsing import MessageKind, ParseStatus
 from teamtime.services import status_requests
 from teamtime.services.facts import current_dailies, current_plans
 from teamtime.services.settings import load_settings, save_settings
@@ -240,6 +241,107 @@ async def test_edit_that_fixes_message_removes_warning(tg: Telegram, maker) -> N
         dailies = await current_dailies(s, date(2026, 10, 23), date(2026, 10, 23))
     assert dailies[0].efficiency == 80
     assert dailies[0].edited
+
+
+@pytest.mark.parametrize("already_deleted", [False, True])
+async def test_fixed_daily_retries_warning_cleanup_without_new_feedback(
+    tg: Telegram, maker, monkeypatch, already_deleted: bool
+) -> None:
+    message_id = await tg.group(501, f.daily_text(e=None))
+    original_request = tg.session.make_request
+    attempts = 0
+
+    async def failing_delete(bot, method, timeout=None):  # noqa: ASYNC109 — сигнатура BaseSession
+        nonlocal attempts
+        if isinstance(method, DeleteMessage):
+            attempts += 1
+            if attempts == 1:
+                tg.session.calls.append(method)
+                raise ProxyTimeoutError("Вымышленный сбой прокси")
+            if already_deleted:
+                tg.session.calls.append(method)
+                raise TelegramBadRequest(
+                    method=method, message="Bad Request: message to delete not found"
+                )
+        return await original_request(bot, method, timeout)
+
+    monkeypatch.setattr(tg.session, "make_request", failing_delete)
+    corrected = f.daily_text(e=80)
+    await tg.group(501, corrected, message_id=message_id, edit=True)
+    assert reactions(tg) == ["🤔", "✍"]
+    async with maker() as session:
+        raw = await session.scalar(select(RawMessage))
+        assert raw is not None
+        warning_id = raw.bot_reply_message_id
+        assert warning_id is not None
+
+    first_replay = len(tg.session.calls)
+    await tg.group(501, corrected, message_id=message_id, edit=True)
+    [retry] = tg.session.calls[first_replay:]
+    assert isinstance(retry, DeleteMessage) and retry.message_id == warning_id
+    async with maker() as session:
+        raw = await session.scalar(select(RawMessage))
+        assert raw is not None and raw.bot_reply_message_id is None
+
+    second_replay = len(tg.session.calls)
+    await tg.group(501, corrected, message_id=message_id, edit=True)
+    assert len(tg.session.calls) == second_replay
+
+
+async def test_second_daily_warns_and_rechecks_edits(tg: Telegram, maker) -> None:
+    original_day, corrected_day = date(2026, 10, 23), date(2026, 10, 24)
+    await tg.group(501, f.daily_text("23.10.2026", "10:00 - 18:00", e=80))
+    duplicate = f.daily_text("23.10.2026", "11:00 - 16:00", e=90)
+    message_id = await tg.group(501, duplicate)
+    assert reactions(tg) == ["👌", "🤔"]
+    [reply] = tg.session.of(SendMessage)
+    assert reply.reply_parameters.message_id == message_id
+    assert "23.10.2026" in reply.text
+    assert "нов" in reply.text.lower() and "верси" in reply.text.lower()
+    assert "дат" in reply.text.lower()
+    assert "start=fix_" not in reply.text
+
+    async with maker() as session:
+        [current] = await current_dailies(session, original_day, original_day)
+        assert current.efficiency == 90
+        assert [(part.start_sec, part.end_sec) for part in current.intervals] == [(39600, 57600)]
+        row = await session.get(ParseResultRow, current.parse_result_id)
+        assert row is not None
+        assert row.status is ParseStatus.PARTIAL and row.resolution is Resolution.PENDING
+        duplicate_issue = next(i for i in row.issues if i["code"] == "duplicate_daily")
+        assert duplicate_issue["severity"] == "warning"
+        raw = await session.scalar(select(RawMessage).where(RawMessage.message_id == message_id))
+        assert raw is not None
+        reply_id = raw.bot_reply_message_id
+        assert reply_id is not None
+
+    requests = len(tg.session.calls)
+    await tg.group(501, duplicate, message_id=message_id)
+    assert len(tg.session.calls) == requests
+
+    await tg.group(501, f.daily_text("23.10.2026", e=75), message_id=message_id, edit=True)
+    assert reactions(tg) == ["👌", "🤔", "🤔"]
+    assert len(tg.session.of(SendMessage)) == 1
+    [edited_reply] = tg.session.of(EditMessageText)
+    assert edited_reply.message_id == reply_id
+    assert "23.10.2026" in edited_reply.text
+    assert "start=fix_" not in edited_reply.text
+    assert tg.session.of(DeleteMessage) == []
+
+    await tg.group(501, f.daily_text("24.10.2026", e=75), message_id=message_id, edit=True)
+    assert reactions(tg) == ["👌", "🤔", "🤔", "✍"]
+    [deleted_reply] = tg.session.of(DeleteMessage)
+    assert deleted_reply.message_id == reply_id
+    async with maker() as session:
+        dailies = await current_dailies(session, original_day, corrected_day)
+        assert [(daily.work_date, daily.efficiency) for daily in dailies] == [
+            (original_day, 80),
+            (corrected_day, 75),
+        ]
+        row = await session.get(ParseResultRow, dailies[-1].parse_result_id)
+        assert row is not None
+        assert row.status is ParseStatus.OK and row.resolution is Resolution.AUTO
+        assert not any(i["code"] == "duplicate_daily" for i in row.issues)
 
 
 async def test_reaction_failure_falls_back_to_short_reply(tg: Telegram) -> None:

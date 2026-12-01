@@ -21,6 +21,7 @@ from teamtime.bot.richtext import rich_plain_text
 from teamtime.core.config import Settings
 from teamtime.core.logging import get_logger
 from teamtime.db.models import BotChat, RawMessage, Source, TopicBinding, TopicKind
+from teamtime.parsing import MessageKind
 from teamtime.services import audit, diagnostics
 from teamtime.services.ingest import IncomingMessage, IngestOutcome, ingest
 from teamtime.services.settings import AppSettings
@@ -84,11 +85,26 @@ async def give_feedback(
     fb = group_feedback(outcome, settings, bot_username=config.bot_username)
     raw = await session.get(RawMessage, outcome.raw_message_id) if outcome.raw_message_id else None
 
-    # Старое предупреждение больше не нужно, если правка всё исправила.
-    if raw and raw.bot_reply_message_id and not outcome.needs_attention and outcome.changed:
-        with contextlib.suppress(TelegramAPIError):
-            await bot.delete_message(message.chat.id, raw.bot_reply_message_id)
-        raw.bot_reply_message_id = None
+    # После сетевого сбоя повтор исправленного дейлика может удалить старое предупреждение.
+    if (
+        raw
+        and raw.bot_reply_message_id
+        and not outcome.needs_attention
+        and (outcome.changed or outcome.kind is MessageKind.DAILY)
+    ):
+        try:
+            deleted = await bot.delete_message(message.chat.id, raw.bot_reply_message_id)
+        except DELIVERY_ERRORS as exc:
+            deleted = (
+                isinstance(exc, TelegramBadRequest)
+                and "message to delete not found" in exc.message.casefold()
+            )
+            if not deleted:
+                log.warning(
+                    "bot.warning_delete_failed", raw_message_id=raw.id, error=type(exc).__name__
+                )
+        if deleted:
+            raw.bot_reply_message_id = None
 
     reply = fb.reply
     if fb.reaction:
