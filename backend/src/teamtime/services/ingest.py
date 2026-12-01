@@ -71,6 +71,7 @@ log = get_logger(__name__)
 
 TOPIC_TO_KIND = {TopicKind.SCHEDULE: MessageKind.SCHEDULE, TopicKind.DAILY: MessageKind.DAILY}
 SCHEDULE_ASSIGNMENT = "schedule_admin_assigned"
+DUPLICATE_DAILY = "duplicate_daily"
 
 
 class StaleScheduleAssignmentError(ValueError):
@@ -210,7 +211,15 @@ async def ingest(
         identity = await upsert_identity(
             session, msg.author_id, msg.author_name, msg.author_username, msg.sent_at
         )
-    outcome = await interpret(session, raw, version, settings, identity=identity, hint=hint)
+    outcome = await interpret(
+        session,
+        raw,
+        version,
+        settings,
+        identity=identity,
+        hint=hint,
+        check_duplicate_daily=msg.source in {Source.TELEGRAM, Source.DEMO},
+    )
     outcome.is_edit = is_edit
     log.info(
         "message.ingested",
@@ -280,6 +289,7 @@ async def interpret(
     hint: MessageKind | None = None,
     actor: str = "bot",
     schedule_assignee: Employee | None = None,
+    check_duplicate_daily: bool = False,
 ) -> IngestOutcome:
     """Разобрать версию сообщения и пересоздать производные версии плана или дейлика.
 
@@ -316,9 +326,12 @@ async def interpret(
         actor,
         schedule_assignee,
         save_suggestion,
+        check_duplicate_daily,
     )
     if result.schedule is not None:
-        return await write_plan_version(session, write)
+        return await write_version(session, write, constraint_name="employee_week_version")
+    if result.daily is not None:
+        return await write_version(session, write, constraint_name="employee_date_version")
     return await write()
 
 
@@ -332,6 +345,7 @@ async def _interpret_result(
     actor: str,
     schedule_assignee: Employee | None,
     save_suggestion: bool,
+    check_duplicate_daily: bool,
 ) -> IngestOutcome:
     # Отзыв, переразбор и решение админа читают актуальный разбор под одним замком.
     version_ids = select(RawMessageVersion.id).where(RawMessageVersion.raw_message_id == raw.id)
@@ -386,6 +400,52 @@ async def _interpret_result(
             session, result, identity, save_suggestion=save_suggestion
         )
     outcome.issues.extend(extra)
+    daily_version = None
+    existing_daily = None
+    if (
+        employee is not None
+        and result.daily is not None
+        and _status(outcome.issues, has_data=True) is not ParseStatus.FAILED
+    ):
+        work_date = result.daily.work_date
+        had_warning = previous_parse is not None and any(
+            issue["code"] == DUPLICATE_DAILY for issue in previous_parse.issues
+        )
+        if (
+            previous_parse is not None
+            and had_warning
+            and previous_parse.employee_id == employee.id
+            and previous_parse.data == result_to_json(result)
+        ):
+            # Переразбор прежнего текста обновляет предупреждение без смены актуального факта.
+            existing_daily = await session.scalar(
+                select(Daily).where(
+                    Daily.parse_result_id == previous_parse.id,
+                    Daily.retracted_at.is_(None),
+                    Daily.source != Source.MANUAL,
+                )
+            )
+        # Номер читаем до поиска дубля: при параллельной вставке повторится и сама проверка.
+        if existing_daily is None:
+            daily_version = await next_version(
+                session, Daily, Daily.employee_id == employee.id, Daily.work_date == work_date
+            )
+        newly_linked = (
+            previous_parse is not None
+            and previous_parse.employee_unresolved
+            and raw.source in {Source.TELEGRAM, Source.DEMO}
+        )
+        if (check_duplicate_daily or had_warning or newly_linked) and await _has_other_daily(
+            session, employee.id, work_date, raw.id
+        ):
+            outcome.issues.append(
+                Issue(
+                    DUPLICATE_DAILY,
+                    Severity.WARNING,
+                    f"Дейлик за {work_date:%d.%m.%Y} уже был. "
+                    "Это сообщение записано новой версией. Часы из двух сообщений не складываются.",
+                )
+            )
     plan_version = None
     if employee is not None and result.schedule is not None:
         stated = version.edited_at or raw.sent_at
@@ -438,7 +498,7 @@ async def _interpret_result(
     if assigned is not None and resolution in {Resolution.ACCEPTED, Resolution.FIXED}:
         row.resolved_at = (previous_parse.resolved_at if previous_parse else None) or clock.now()
     # Ошибка в новой правке не стирает пригодное расписание. Дейлики отзываются как раньше.
-    dates = await retract_derived(session, raw, plans=False)
+    dates = [] if existing_daily is not None else await retract_derived(session, raw, plans=False)
     for latest in latest_rows:
         latest.is_latest = False
     session.add(row)
@@ -476,11 +536,15 @@ async def _interpret_result(
             )
             dates.extend(d.date for d in plan.days)
         elif result.daily is not None:
-            daily = await create_daily_version(
-                session, employee.id, result, version, row.id, raw.source, actor,
-                edited=is_edit, sent_at=raw.sent_at,
-            )  # fmt: skip
-            dates.append(daily.work_date)
+            if existing_daily is None:
+                assert daily_version is not None
+                await create_daily_version(
+                    session, employee.id, result, version, row.id, raw.source, actor,
+                    daily_version=daily_version, edited=is_edit, sent_at=raw.sent_at,
+                )  # fmt: skip
+            else:
+                existing_daily.parse_result_id = row.id
+            dates.append(result.daily.work_date)
 
     outcome.dates = sorted(set(dates))
     await events.notify(
@@ -495,6 +559,24 @@ async def _interpret_result(
         parse_result_id=row.id,
     )
     return outcome
+
+
+async def _has_other_daily(
+    session: AsyncSession, employee_id: int, work_date: date, raw_message_id: int
+) -> bool:
+    """Проверить другую принятую публикацию, пропуская правки и ручные записи."""
+    earlier = (
+        select(Daily.id)
+        .join(RawMessageVersion, Daily.source_version_id == RawMessageVersion.id)
+        .where(
+            Daily.employee_id == employee_id,
+            Daily.work_date == work_date,
+            Daily.retracted_at.is_(None),
+            Daily.source != Source.MANUAL,
+            RawMessageVersion.raw_message_id != raw_message_id,
+        )
+    )
+    return bool(await session.scalar(select(earlier.exists())))
 
 
 async def _has_newer_plan(
@@ -762,8 +844,10 @@ async def next_plan_version(session: AsyncSession, employee_id: int, week_start:
     )
 
 
-async def write_plan_version[T](session: AsyncSession, write: Callable[[], Awaitable[T]]) -> T:
-    """Повторить запись плана, если другой источник занял тот же номер версии."""
+async def write_version[T](
+    session: AsyncSession, write: Callable[[], Awaitable[T]], *, constraint_name: str
+) -> T:
+    """Повторить запись, если другой источник занял тот же номер версии."""
     for attempt in range(3):
         try:
             async with session.begin_nested():
@@ -772,11 +856,11 @@ async def write_plan_version[T](session: AsyncSession, write: Callable[[], Await
             cause = exc.orig.__cause__ if exc.orig is not None else None
             if (
                 not isinstance(cause, UniqueViolationError)
-                or cause.constraint_name != "employee_week_version"
+                or cause.constraint_name != constraint_name
                 or attempt == 2
             ):
                 raise
-    raise AssertionError("Не удалось создать версию расписания")
+    raise AssertionError("Не удалось создать версию")
 
 
 async def create_plan_version(
@@ -836,6 +920,7 @@ async def create_daily_version(
     source: Source,
     actor: str,
     *,
+    daily_version: int,
     edited: bool = False,
     sent_at: datetime | None = None,
 ) -> Daily:
@@ -844,9 +929,7 @@ async def create_daily_version(
     daily = Daily(
         employee_id=employee_id,
         work_date=d.work_date,
-        version=await next_version(
-            session, Daily, Daily.employee_id == employee_id, Daily.work_date == d.work_date
-        ),
+        version=daily_version,
         efficiency=d.efficiency,
         source=source,
         source_version_id=version.id if version else None,

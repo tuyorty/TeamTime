@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from html import escape
 
 from teamtime.parsing import Issue, MessageKind
-from teamtime.services.ingest import IngestOutcome
+from teamtime.services.ingest import DUPLICATE_DAILY, IngestOutcome
 from teamtime.services.settings import AppSettings
 
 
@@ -68,6 +68,9 @@ NOT_YOUR_FAULT = {
 }
 """Решает админ (справочник, поздняя правка расписания): переписывать сообщение не нужно."""
 
+WITH_OWN_GUIDANCE = NOT_YOUR_FAULT | {DUPLICATE_DAILY}
+"""Причины, для которых подходит специальный текст вместо общей подсказки."""
+
 
 def _quote(line: str) -> str:
     line = line.strip()
@@ -88,10 +91,19 @@ def issue_text(issue: Issue) -> str:
 
 def problems_text(issues: list[Issue], kind: MessageKind) -> str:
     """Список проблем сообщения для темы или лички (HTML, без ссылок)."""
-    own = [i for i in issues if i.code not in NOT_YOUR_FAULT]
+    own = [i for i in issues if i.code not in WITH_OWN_GUIDANCE]
     admin = [i for i in issues if i.code in NOT_YOUR_FAULT]
+    duplicate = next((i for i in issues if i.code == DUPLICATE_DAILY), None)
     what = "дейлике" if kind is MessageKind.DAILY else "расписании"
     lines: list[str] = []
+    if duplicate is not None:
+        lines += [
+            "⚠️ <b>Повторный дейлик</b>",
+            escape(duplicate.message),
+            "Если дата указана по ошибке, исправьте её в сообщении.",
+        ]
+        if own:
+            lines.append("")
     if own:
         lines.append(f"⚠️ <b>Нужно уточнить в {what}</b>")
         lines += [f"• {issue_text(i)}" for i in own[:MAX_PROBLEMS]]
@@ -142,7 +154,7 @@ def group_feedback(
 
     # В тексте проблемы бывает имя из Telegram или строка из сообщения — escape внутри.
     body = problems_text(outcome.problems, outcome.kind) or "Нужна проверка."
-    if any(i.code not in NOT_YOUR_FAULT for i in outcome.problems):
+    if any(i.code not in WITH_OWN_GUIDANCE for i in outcome.problems):
         link = fix_link(bot_username, outcome.parse_result_id)
         tail = f' Или <a href="{link}">исправить в боте</a>.' if link else ""
         body += f"\n\n<b>Как исправить</b>\nОтредактируйте сообщение — я разберу заново.{tail}"

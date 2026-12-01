@@ -53,7 +53,7 @@ from teamtime.services.ingest import (
     next_plan_version,
     next_version,
     retract_derived,
-    write_plan_version,
+    write_version,
 )
 from teamtime.services.matching import employee_by_person
 from teamtime.services.serialize import result_to_json
@@ -224,7 +224,7 @@ async def set_plan_day(
     fix_parse_id: int | None = None,
 ) -> SchedulePlan:
     """Новая ручная версия плана недели, где изменён один день. ``kind=None`` убирает день."""
-    return await write_plan_version(
+    return await write_version(
         session,
         partial(
             _set_plan_day,
@@ -238,6 +238,7 @@ async def set_plan_day(
             reason,
             fix_parse_id,
         ),
+        constraint_name="employee_week_version",
     )
 
 
@@ -827,13 +828,14 @@ async def resolve_daily_inbox(
 async def reparse(
     session: AsyncSession, parse_id: int, settings: AppSettings, *, actor: str
 ) -> IngestOutcome:
-    row = await session.get(
-        ParseResultRow, parse_id, options=[selectinload(ParseResultRow.version)]
+    raw = await session.scalar(
+        select(RawMessage)
+        .join(RawMessageVersion, RawMessageVersion.raw_message_id == RawMessage.id)
+        .join(ParseResultRow, ParseResultRow.message_version_id == RawMessageVersion.id)
+        .where(ParseResultRow.id == parse_id)
     )
-    if row is None:
+    if raw is None:
         raise EditError("Запись не найдена")
-    raw = await session.get(RawMessage, row.version.raw_message_id)
-    assert raw is not None
     latest = await session.scalar(
         select(RawMessageVersion).where(
             RawMessageVersion.raw_message_id == raw.id,
