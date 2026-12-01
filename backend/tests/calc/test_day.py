@@ -165,6 +165,13 @@ class TestLateness:
         assert r.late == 0
         assert r.arrival_start == parse_hm("13:00")
 
+    def test_interval_ending_at_shift_start_counts_as_work_but_not_arrival(self) -> None:
+        r = day(work("14:45-17:10"), fact("10:00-12:05", "13:15-14:45", "15:10-17:10", e=80))
+        assert r.worked == parse_hm("5:35")
+        assert r.result == parse_hm("4:28")
+        assert r.arrival_start == parse_hm("15:10")
+        assert r.late == parse_hm("0:25")
+
     def test_shift_in_early_morning_is_not_ignored_as_extra_night_work(self) -> None:
         r = day(work("03:00-06:00"), fact("14:00-18:00", "03:05-05:30"))
         assert r.late == 5 * 60
