@@ -115,7 +115,7 @@ export function HoursChart({ data }: { data: EmployeeDetail }) {
 export function EfficiencyChart({ data }: { data: EmployeeDetail }) {
   const rows = data.days.flatMap((d) => {
     const e = dayHours(d).efficiency;
-    return e === null ? [] : [{ label: ddmm(d.date), date: d.date, e, trip: isCreditedTrip(d) }];
+    return e === null ? [] : [{ label: ddmm(d.date), date: d.date, e, trip: isCreditedTrip(d) && !d.fact }];
   });
   const avg = rows.length ? Math.round(rows.reduce((s, r) => s + r.e, 0) / rows.length) : null;
   return (
@@ -144,7 +144,7 @@ export function EfficiencyChart({ data }: { data: EmployeeDetail }) {
           </LineChart>
         </ResponsiveContainer>
       </div>
-      <p className="mt-1 text-[12px] text-ink-3">Из дейликов. За отмеченный день командировки учитывается 100%.</p>
+      <p className="mt-1 text-[12px] text-ink-3">Из дейликов. Для командировки без дейлика показано 100%.</p>
     </Panel>
   );
 }

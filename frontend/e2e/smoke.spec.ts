@@ -64,7 +64,7 @@ test("отпуск: администратор меняет норму за пе
   expect(after.rows.find((row: { employee: { id: number } }) => row.employee.id === employee.id).summary.norm_sec).toBe(original.summary.norm_sec);
 });
 
-test("командировка: за выходные зачтены 8 часов в день, норма сохранена", async ({ page }) => {
+test("командировка: зачёт за выходные складывается с работой из дейлика", async ({ page }) => {
   await login(page);
   const request = page.request;
   const before = await (await request.get("/api/v1/finances/2026/2")).json();
@@ -73,7 +73,9 @@ test("командировка: за выходные зачтены 8 часо�
   const date = "2026-02-07";
   const end = "2026-02-08";
   const status = `/api/v1/admin/days/${employee.id}/${date}/status`;
+  const fact = `/api/v1/admin/days/${employee.id}/${date}/fact`;
   const headers = { "X-Requested-With": "teamtime" };
+  let createdFact = false;
   try {
     await page.goto(`/admin/days?employee=${employee.id}&date=${date}&edit=status`);
     await page.getByLabel("Статус", { exact: true }).selectOption("business_trip");
@@ -83,14 +85,42 @@ test("командировка: за выходные зачтены 8 часо�
     await expect(page.getByText("8:00 × 100% = 8:00", { exact: true })).toBeVisible({ timeout: 10_000 });
     await page.goto(`/?view=summary&date=${end}`);
     await expect(page.getByText("Командировка · 8:00 · 100%", { exact: true })).toBeVisible();
+    const profile = await (await request.get(`/api/v1/employees/${employee.id}?start=${date}&end=${date}`)).json();
+    expect(profile.days[0].fact).toBeNull();
+    const saved = await request.put(fact, {
+      headers, data: { intervals: [[36000, 50400]], efficiency: 70, reason: "Работа после поездки" },
+    });
+    expect(saved.ok()).toBeTruthy();
+    createdFact = true;
+    await page.goto(`/admin/days?employee=${employee.id}&date=${date}`);
+    await expect(page.getByText("Дейлик · 4:00 × 70% = 2:48", { exact: true })).toBeVisible();
+    await expect(page.getByText("Всего в зачёт 8:00", { exact: true })).toBeVisible();
+    await page.getByRole("link", { name: "Открыть инбокс", exact: true }).click();
+    await expect(page.getByRole("tab", { name: /Ждут решения/ })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: /Работа в командировке/ })).toHaveCount(0);
+    const requestCard = page.getByRole("listitem").filter({ hasText: employee.short_name })
+      .filter({ hasText: "Дейлик 4:00" });
+    await requestCard.getByRole("button", { name: "Одобрить работу" }).click();
+    await page.getByRole("button", { name: "Подтвердить решение" }).click();
+    await expect(requestCard).toHaveCount(0);
+    await page.getByRole("tab", { name: /Решённые/ }).click();
+    await expect(requestCard.getByText("Одобрено", { exact: true })).toBeVisible();
+    await page.goto(`/admin/days?employee=${employee.id}&date=${date}`);
+    await expect(page.getByText("Всего в зачёт 10:48", { exact: true })).toBeVisible();
+    await page.goto(`/?view=summary&date=${date}`);
+    await expect(page.getByText("Командировка · 10:48 в зачёт", { exact: true })).toBeVisible();
     const after = await (await request.get("/api/v1/finances/2026/2")).json();
     const changed = after.rows.find((row: { employee: { id: number } }) => row.employee.id === employee.id);
     expect(changed.summary.norm_sec).toBe(original.summary.norm_sec);
-    expect(changed.summary.result_sec - original.summary.result_sec).toBe(16 * 3600);
+    expect(changed.summary.result_sec - original.summary.result_sec).toBe(16 * 3600 + 10080);
     expect(changed.amounts.salary).toBe(original.amounts.salary);
   } finally {
     const response = await request.put(status, { headers, data: { kind: null, end, reason: "Завершена проверка демо" } });
     expect(response.ok()).toBeTruthy();
+    if (createdFact) {
+      const restored = await request.delete(fact, { headers });
+      expect(restored.ok()).toBeTruthy();
+    }
   }
 });
 

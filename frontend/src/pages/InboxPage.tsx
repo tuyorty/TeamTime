@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router";
 
 import { api } from "@/api/client";
 import { useAdminMutation, useEmployees, useIdentities, useInbox, useStatusRequests } from "@/api/queries";
-import type { InboxItem, Issue } from "@/api/types";
+import type { InboxItem, Issue, TripDailyReview } from "@/api/types";
 import { Avatar } from "@/components/domain/Avatar";
 import { ScheduleComparison } from "@/components/domain/ScheduleComparison";
 import { SourceMessage } from "@/components/domain/SourceMessage";
@@ -20,10 +20,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { cn } from "@/lib/cn";
-import { dayMonth, hm, relative } from "@/lib/format";
+import { dayMonth, hm, humanDay, relative } from "@/lib/format";
 import { StatusRequestsPanel } from "./StatusRequests";
 import { AssignSchedule } from "./inbox/AssignSchedule";
 import { BulkDaily } from "./inbox/BulkDaily";
+import { TripDailyReviewActions } from "./inbox/TripDailyReviews";
 import { useTeamSession } from "@/api/fund";
 import { FundInbox } from "./fund/FundInbox";
 
@@ -60,7 +61,11 @@ export default function InboxPage() {
   const teamSession = useTeamSession();
   const [search, setSearch] = useSearchParams();
   const requestedView = search.get("view") ?? "pending";
-  const view = requestedView === "fund" && !teamSession.data?.module_enabled ? "pending" : requestedView;
+  const admin = useIsAdmin();
+  const unavailable = requestedView === "fund" && !teamSession.data?.module_enabled
+    || requestedView === "requests" && !admin
+    || !["requests", "fund", ...VIEWS.map((v) => v.value)].includes(requestedView);
+  const view = unavailable ? "pending" : requestedView;
   const offset = Math.max(0, Number(search.get("offset")) || 0);
   const filter = new URLSearchParams(
     FILTER_KEYS.flatMap((k) => (search.get(k) ? [[k, search.get(k)!]] : [])),
@@ -70,7 +75,6 @@ export default function InboxPage() {
     `${filter}&limit=25&offset=${offset}`,
   );
   const counts = useInbox("pending", "limit=1").data?.counts;
-  const admin = useIsAdmin();
   const pendingRequests = useStatusRequests("pending", 0, admin).data?.pending ?? 0;
   const employees = useEmployees(true).data ?? [];
   const reparseAll = useAdminMutation(() => api.post<{ detail: string }>("/admin/inbox/reparse"), {
@@ -93,7 +97,7 @@ export default function InboxPage() {
       />
       <Tabs value={view} onValueChange={(v) => setParam("view", v)}>
         {admin && view === "pending" ? <div className="mb-3"><BulkDaily /></div> : null}
-        <TabsList>
+        <TabsList className="h-auto flex-wrap justify-start">
           {teamSession.data?.module_enabled && teamSession.data.actor?.leader && <TabsTrigger value="fund">Фонд и исключения</TabsTrigger>}
           {VIEWS.map((v) => (
             <TabsTrigger key={v.value} value={v.value}>
@@ -234,9 +238,14 @@ export default function InboxPage() {
             </EmptyState>
           ) : (
             <ul className="grid gap-3">
-              {data.items.map((item) => (
-                <InboxCard key={item.parse.id} item={item} />
-              ))}
+              {data.items.map((item) => {
+                if (!("trip_daily" in item)) return <InboxCard key={item.parse.id} item={item} />;
+                const review = item.trip_daily;
+                const key = `trip-${review.daily_id}-${review.status_id}`;
+                return item.source
+                  ? <InboxCard key={key} item={item.source} tripDaily={review} />
+                  : <ManualTripDailyCard key={key} review={review} />;
+              })}
             </ul>
           )}
           {data ? (
@@ -300,7 +309,21 @@ function Summary({ item }: { item: InboxItem }) {
   );
 }
 
-function InboxCard({ item }: { item: InboxItem }) {
+function ManualTripDailyCard({ review }: { review: TripDailyReview }) {
+  return (
+    <li className="grid gap-3 rounded-lg border border-line bg-surface p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Avatar employee={review.employee} size={22} />
+        <span className="text-[14px] font-semibold">{review.employee.short_name}</span>
+        <Badge tone="outline">дейлик</Badge>
+        <span className="ml-auto text-[12px] text-ink-3">{humanDay(review.date)}</span>
+      </div>
+      <TripDailyReviewActions review={review} />
+    </li>
+  );
+}
+
+function InboxCard({ item, tripDaily }: { item: InboxItem; tripDaily?: TripDailyReview }) {
   const admin = useIsAdmin();
   const p = item.parse;
   const m = item.message;
@@ -374,11 +397,12 @@ function InboxCard({ item }: { item: InboxItem }) {
             {rawHistory ? <div className="mt-3"><SourceMessage rawId={m.id} title="История текста сообщения" /></div> : null}
           </details>
         ) : null}
-        {p.resolution !== "pending" ? (
+        {p.resolution !== "pending" && !tripDaily ? (
           <span className="text-[12px] text-ink-3">Решение: {RESOLUTION[p.resolution]}</span>
         ) : null}
       </div>
       <div className="grid content-start gap-3">
+        {tripDaily ? <TripDailyReviewActions review={tripDaily} /> : null}
         {general.length ? (
           <ul className="grid gap-1.5">
             {general.map((i, n) => (
@@ -391,7 +415,7 @@ function InboxCard({ item }: { item: InboxItem }) {
             ))}
           </ul>
         ) : null}
-        <Summary item={item} />
+        {!tripDaily ? <Summary item={item} /> : null}
         {p.kind === "schedule" && d && p.employee ? (
           <Link className="w-fit text-[12px] text-accent-ink hover:underline" to={`/plans/${d.iso_year}/${d.iso_week}?employee=${p.employee.id}`}>
             История расписания и исходные сообщения
@@ -408,7 +432,7 @@ function InboxCard({ item }: { item: InboxItem }) {
           </p>
         ) : null}
         {p.employee_unresolved && !foreignSchedule ? <LinkIdentity item={item} /> : null}
-        {admin ? (
+        {!tripDaily || p.is_latest && p.resolution === "pending" ? admin ? (
           <div className="mt-1 flex flex-wrap gap-2">
             {foreignSchedule && p.resolution === "pending" && d ? <AssignSchedule item={item} /> : null}
             {fixHref ? (
@@ -432,7 +456,7 @@ function InboxCard({ item }: { item: InboxItem }) {
                 onClick={() => (lateSchedule ? setDecision("approve") : resolve.mutate("accepted"))}
                 disabled={resolve.isPending}
               >
-                <Check /> {lateSchedule ? "Одобрить новый план" : "Принять как есть"}
+                <Check /> {lateSchedule ? "Одобрить новый план" : tripDaily ? "Подтвердить разбор" : "Принять как есть"}
               </Button>
             ) : null}
             {p.resolution === "pending" ? (
@@ -469,6 +493,8 @@ function InboxCard({ item }: { item: InboxItem }) {
                 ? "«Принять за сотрудника» — подтвердить, кому принадлежит расписание из этого сообщения."
                 : lateSchedule
                 ? "«Одобрить новый план» — подтвердить эту версию с учётом показанного расчёта. «Игнорировать» — отклонить эту версию; прежний пригодный план сохранится."
+                : tripDaily
+                ? "«Подтвердить разбор» — закрыть вопрос по тексту дейлика."
                 : "«Принять как есть» — подтвердить разбор и закрыть вопрос."}{" "}
               «Переразобрать» — прочитать сообщение заново, если бот обновился или в справочнике появился
               сотрудник.
@@ -476,7 +502,7 @@ function InboxCard({ item }: { item: InboxItem }) {
           </div>
         ) : (
           <p className="text-[12px] text-ink-3">Исправить, принять или игнорировать можно в режиме админа.</p>
-        )}
+        ) : null}
       </div>
       <Dialog open={decision !== null} onOpenChange={(open) => !open && setDecision(null)}>
         <DialogContent

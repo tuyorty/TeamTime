@@ -59,16 +59,16 @@ function flash(event: RealtimeEvent) {
 
 const INVALIDATE: Record<string, string[]> = {
   "finance.module.changed": [],
-  "message.ingested": ["today", "day-summary", "week", "month", "finances", "plans", "employee", "calendar", "inbox", "search"],
-  "daily.changed": ["today", "day-summary", "week", "month", "finances", "employee", "calendar", "inbox", "audit"],
+  "message.ingested": ["today", "day-summary", "week", "month", "finances", "calculator-finance", "plans", "employee", "calendar", "inbox", "search"],
+  "daily.changed": ["today", "day-summary", "week", "month", "finances", "calculator-finance", "employee", "calendar", "inbox", "audit"],
   "plan.changed": ["today", "day-summary", "week", "month", "finances", "plans", "employee", "calendar", "audit"],
   "tasks.changed": ["tasks", "audit"],
   "status_request.changed": ["status-requests", "today", "day-summary", "week", "month", "finances", "employee", "audit"],
-  "status.changed": ["today", "day-summary", "week", "month", "finances", "employee", "calendar", "inbox", "audit"],
+  "status.changed": ["today", "day-summary", "week", "month", "finances", "calculator-finance", "employee", "calendar", "inbox", "audit"],
   "lateness.changed": ["today", "day-summary", "week", "month", "finances", "calculator-finance", "employee", "calendar", "inbox", "audit"],
   "employee.changed": ["employees", "employee", "week", "month", "finances", "today", "day-summary", "audit"],
   "identity.changed": ["identities", "employee", "inbox", "audit"],
-  "inbox.changed": ["inbox", "today", "day-summary", "week", "month", "finances", "plans", "employee", "calendar", "audit"],
+  "inbox.changed": ["inbox", "today", "day-summary", "week", "month", "finances", "calculator-finance", "plans", "employee", "calendar", "audit"],
   "settings.changed": ["meta", "settings", "calculation-history", "week", "month", "finances", "today", "day-summary", "audit"],
   "finance.changed": ["finances", "audit"],
 };

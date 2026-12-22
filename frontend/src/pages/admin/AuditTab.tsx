@@ -32,6 +32,8 @@ const ACTIONS: Record<string, string> = {
   "inbox.fixed": "Инбокс: исправлено",
   "inbox.pending": "Инбокс: возвращено",
   "inbox.schedule_assign": "Расписание принято за сотрудника",
+  "trip_daily.accepted": "Работа в командировке одобрена",
+  "trip_daily.rejected": "Работа в командировке отклонена",
 };
 
 function actor(a: string): string {

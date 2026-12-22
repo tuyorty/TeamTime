@@ -3,7 +3,7 @@ import { STATUS } from "@/components/domain/states";
 import { Panel } from "@/components/ui/panel";
 import { Tooltip } from "@/components/ui/tooltip";
 import { cn } from "@/lib/cn";
-import { dayHours, isCreditedTrip } from "@/lib/day-hours";
+import { dayHours, isCreditedTrip, tripCreditLabel } from "@/lib/day-hours";
 import { MONTHS, WEEKDAYS_SHORT, dayMonth, hm, parseDate, rangeShort, weekday } from "@/lib/format";
 
 const STEPS = [0, 2, 4, 6, 8, 10];
@@ -19,7 +19,7 @@ function level(seconds: number): number {
 const FILL = ["", "18%", "34%", "52%", "72%", "100%"];
 
 function title(c: DayCell): string {
-  if (isCreditedTrip(c)) return `${dayMonth(c.date)}: командировка, ${hm(dayHours(c).result)} · 100%`;
+  if (isCreditedTrip(c)) return `${dayMonth(c.date)}: командировка, ${tripCreditLabel(c)}`;
   if (c.fact) return `${dayMonth(c.date)}: ${hm(dayHours(c).worked)}`;
   if (c.flags.includes("no_show_confirmed")) return `${dayMonth(c.date)}: невыход подтверждён, ${hm(c.late_sec)} в опоздания`;
   if (c.status) return `${dayMonth(c.date)}: ${STATUS[c.status].label.toLowerCase()}`;

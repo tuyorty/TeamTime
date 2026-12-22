@@ -86,6 +86,8 @@ export function DayDetail({ employee, cell, initialEditing = null, refreshing = 
   const p = cell.plan;
   const trip = isCreditedTrip(cell);
   const hours = dayHours(cell);
+  const dailyPercentMatches = f?.efficiency != null
+    && f.result_sec === Math.floor(f.worked_sec * f.efficiency / 100);
 
   return (
     <div className="grid gap-6">
@@ -136,8 +138,27 @@ export function DayDetail({ employee, cell, initialEditing = null, refreshing = 
         </Row>
         {trip ? (
           <Row label="Зачтено">
-            <span className="font-medium">{hm(hours.worked)} × 100% = {hm(hours.result)}</span>
+            <span className="font-medium">{hm(hours.trip)} × 100% = {hm(hours.trip)}</span>
             <p className="mt-1 text-[12px] text-ink-3">По отметке о командировке.</p>
+            {f && cell.trip_credit_sec ? (
+              <>
+                <p className="mt-2">
+                  Дейлик · {hm(f.worked_sec)}
+                  {dailyPercentMatches ? ` × ${f.efficiency}% = ${hm(f.result_sec)}`
+                    : f.result_sec != null ? ` → ${hm(f.result_sec)}`
+                    : " · эффективность не указана"}
+                </p>
+                <p className="mt-1 font-semibold">Всего в зачёт {hm(hours.result)}</p>
+                {cell.trip_daily_review === "pending" ? (
+                  <p className="mt-1 text-[12px] text-deviation-ink">
+                    Работа из дейлика ждёт одобрения.
+                    {admin ? <> <Link to={`/inbox?employee=${employee.id}&kind=daily`} className="underline">Открыть инбокс</Link></> : null}
+                  </p>
+                ) : cell.trip_daily_review === "rejected" ? (
+                  <p className="mt-1 text-[12px] text-ink-3">Зачёт по дейлику отклонён.</p>
+                ) : null}
+              </>
+            ) : null}
           </Row>
         ) : f ? (
           <>
@@ -469,7 +490,7 @@ function StatusForm({ employee, cell, onDone }: { employee: EmployeeBrief; cell:
       {kind === "vacation" ? (
         <p className="text-[12px] text-ink-2">Часы отпуска вычитаются из нормы за рабочие дни по календарю. Оклад сохранится.</p>
       ) : kind === "business_trip" ? (
-        <p className="text-[12px] text-ink-2">За каждый день, включая выходные, зачтётся 8 часов при 100% эффективности. Эти часы входят в переработку сверх нормы. Норма сохраняется.</p>
+        <p className="text-[12px] text-ink-2">За каждый день, включая выходные, зачтётся 8 часов при 100% эффективности. Часы из дейлика добавятся после одобрения в инбоксе.</p>
       ) : null}
       <Field label="Комментарий">
         <Input value={note} onChange={(e) => setNote(e.target.value)} />

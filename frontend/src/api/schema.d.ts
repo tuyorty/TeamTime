@@ -744,6 +744,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/trip-dailies/{daily_id}/{status_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide Trip Daily */
+        post: operations["decide_trip_daily_api_v1_admin_trip_dailies__daily_id___status_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/status-requests": {
         parameters: {
             query?: never;
@@ -2344,6 +2361,12 @@ export interface components {
              */
             result_sec?: number | null;
             /**
+             * Trip Credit Sec
+             * @description Часы в зачёт за командировку
+             */
+            trip_credit_sec?: number | null;
+            trip_daily_review?: components["schemas"]["TripDailyReview"] | null;
+            /**
              * Late Sec
              * @description Опоздание или часы подтверждённого невыхода; None — не применимо
              */
@@ -2897,7 +2920,7 @@ export interface components {
         /** InboxOut */
         InboxOut: {
             /** Items */
-            items: components["schemas"]["InboxItem"][];
+            items: (components["schemas"]["InboxItem"] | components["schemas"]["TripDailyInboxItem"])[];
             /** Counts */
             counts: {
                 [key: string]: number;
@@ -4248,6 +4271,43 @@ export interface components {
              * @default 0
              */
             days_no_plan: number;
+        };
+        /** TripDailyInboxItem */
+        TripDailyInboxItem: {
+            trip_daily: components["schemas"]["TripDailyReviewOut"];
+            source?: components["schemas"]["InboxItem"] | null;
+        };
+        /**
+         * TripDailyReview
+         * @enum {string}
+         */
+        TripDailyReview: "pending" | "accepted" | "rejected";
+        /** TripDailyReviewOut */
+        TripDailyReviewOut: {
+            employee: components["schemas"]["EmployeeBrief"];
+            /**
+             * Date
+             * Format: date
+             */
+            date: string;
+            /** Daily Id */
+            daily_id: number;
+            /** Status Id */
+            status_id: number;
+            /** Intervals */
+            intervals: [
+                number,
+                number
+            ][];
+            /** Daily Worked Sec */
+            daily_worked_sec: number;
+            /** Daily Credit Sec */
+            daily_credit_sec: number | null;
+            /** Trip Credit Sec */
+            trip_credit_sec: number;
+            state: components["schemas"]["TripDailyReview"];
+            /** Decision Note */
+            decision_note: string;
         };
         /** UpcomingAbsenceOut */
         UpcomingAbsenceOut: {
@@ -6003,6 +6063,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    decide_trip_daily_api_v1_admin_trip_dailies__daily_id___status_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "x-requested-with"?: string | null;
+            };
+            path: {
+                daily_id: number;
+                status_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };

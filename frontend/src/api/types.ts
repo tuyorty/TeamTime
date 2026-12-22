@@ -54,5 +54,6 @@ export type DayState = DayCell["state"];
 export type StatusKind = NonNullable<DayCell["status"]>;
 export type StatusRequest = S["StatusRequestOut"];
 export type StatusRequests = S["StatusRequestsOut"];
+export type TripDailyReview = S["TripDailyReviewOut"];
 export type SystemState = S["SystemOut"];
 export type CalculationHistory = S["HistoryOut"];

@@ -4,16 +4,19 @@ from __future__ import annotations
 
 from datetime import date
 
-from sqlalchemy import func, select
+from sqlalchemy import Integer, func, literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from teamtime.db.models import (
+    Daily,
+    DayStatus,
     Employee,
     ParseResultRow,
     RawMessage,
     RawMessageVersion,
     Resolution,
+    TripDailyDecision,
 )
 from teamtime.parsing import MessageKind, ParseStatus
 from teamtime.schemas import (
@@ -24,7 +27,9 @@ from teamtime.schemas import (
     MessageOut,
     MessageVersionOut,
     ParseResultOut,
+    TripDailyInboxItem,
 )
+from teamtime.services import trip_dailies
 from teamtime.services.matching import candidates_by_surname
 from teamtime.services.schedule_changes import schedule_change_preview
 from teamtime.services.settings import load_settings
@@ -90,6 +95,47 @@ INBOX_FILTERS = {
 }
 
 
+async def _inbox_counts(session: AsyncSession, include_trip_dailies: bool) -> dict[str, int]:
+    counts_rows = await session.execute(
+        select(ParseResultRow.resolution, ParseResultRow.status, func.count())
+        .where(ParseResultRow.is_latest, ParseResultRow.kind != MessageKind.UNKNOWN)
+        .group_by(ParseResultRow.resolution, ParseResultRow.status)
+    )
+    counts: dict[str, int] = {"pending": 0, "resolved": 0, "auto": 0, "failed": 0, "partial": 0}
+    for resolution, status, n in counts_rows:
+        for view_name, members in INBOX_FILTERS.items():
+            if resolution in members:
+                counts[view_name] += n
+        if resolution is Resolution.PENDING and status is not ParseStatus.OK:
+            counts[status.value] += n
+    if include_trip_dailies:
+        trip_counts = await session.execute(
+            trip_dailies.active_reviews()
+            .with_only_columns(
+                TripDailyDecision.accepted,
+                ParseResultRow.resolution,
+                ParseResultRow.status,
+                func.count(),
+            )
+            .outerjoin(
+                ParseResultRow,
+                (ParseResultRow.id == Daily.parse_result_id) & ParseResultRow.is_latest,
+            )
+            .group_by(TripDailyDecision.accepted, ParseResultRow.resolution, ParseResultRow.status)
+        )
+        for accepted, resolution, status, n in trip_counts:
+            view = "pending" if accepted is None else "resolved"
+            if resolution not in INBOX_FILTERS[view]:
+                counts[view] += n
+            if resolution is Resolution.AUTO:
+                counts["auto"] -= n
+            if view == "pending" and not (
+                resolution is Resolution.PENDING and status is ParseStatus.PARTIAL
+            ):
+                counts["partial"] += n
+    return counts
+
+
 async def inbox(
     session: AsyncSession,
     view: str = "pending",
@@ -103,6 +149,7 @@ async def inbox(
     start: date | None = None,
     end: date | None = None,
     oldest: bool = False,
+    include_trip_dailies: bool = False,
 ) -> InboxOut:
     """Записи инбокса. Фильтры: сотрудник (или «не определён»), вид проблемы, тип сообщения."""
     resolutions = INBOX_FILTERS.get(view, INBOX_FILTERS["pending"])
@@ -126,55 +173,125 @@ async def inbox(
         where.append(local_day >= start)
     if end:
         where.append(local_day <= end)
-    base = (
-        select(ParseResultRow.id)
+    messages = (
+        select(
+            ParseResultRow.id.label("parse_id"),
+            literal(None, Integer).label("daily_id"),
+            literal(None, Integer).label("status_id"),
+            stamp.label("stamp"),
+        )
         .join(RawMessageVersion, ParseResultRow.message_version_id == RawMessageVersion.id)
         .join(RawMessage, RawMessageVersion.raw_message_id == RawMessage.id)
         .where(*where)
     )
-    total = await session.scalar(select(func.count()).select_from(base.subquery()))
-    rows = await session.execute(
+    if include_trip_dailies and view == "auto" and kind in {None, MessageKind.DAILY}:
+        reviewed_sources = trip_dailies.active_reviews().with_only_columns(Daily.parse_result_id)
+        messages = messages.where(
+            ParseResultRow.id.not_in(reviewed_sources.where(Daily.parse_result_id.is_not(None)))
+        )
+    candidates_query = messages.subquery()
+    if (
+        include_trip_dailies
+        and view in {"pending", "resolved"}
+        and kind in {None, MessageKind.DAILY}
+        and not unlinked
+        and problem not in {"unlinked", "failed"}
+    ):
+        trip_stamp = func.coalesce(
+            RawMessageVersion.edited_at, RawMessage.sent_at, Daily.sent_at, Daily.created_at
+        )
+        trips = (
+            trip_dailies.active_reviews()
+            .outerjoin(RawMessageVersion, Daily.source_version_id == RawMessageVersion.id)
+            .outerjoin(RawMessage, RawMessageVersion.raw_message_id == RawMessage.id)
+            .with_only_columns(
+                Daily.parse_result_id.label("parse_id"),
+                Daily.id.label("daily_id"),
+                DayStatus.id.label("status_id"),
+                trip_stamp.label("stamp"),
+            )
+        )
+        trips = trips.where(
+            TripDailyDecision.daily_id.is_(None)
+            if view == "pending"
+            else TripDailyDecision.daily_id.is_not(None)
+        )
+        if employee is not None:
+            trips = trips.where(Daily.employee_id == employee)
+        trip_local_day = func.date(func.timezone(settings.timezone, trip_stamp))
+        if start:
+            trips = trips.where(trip_local_day >= start)
+        if end:
+            trips = trips.where(trip_local_day <= end)
+        trip_rows = trips.cte("trip_inbox")
+        # Один дейлик может одновременно требовать проверки разбора и зачёта.
+        candidates_query = union_all(
+            messages.where(
+                ParseResultRow.id.not_in(
+                    select(trip_rows.c.parse_id).where(trip_rows.c.parse_id.is_not(None))
+                )
+            ),
+            select(trip_rows),
+        ).subquery()
+    total = await session.scalar(select(func.count()).select_from(candidates_query))
+    order = (
+        candidates_query.c.stamp,
+        func.coalesce(candidates_query.c.parse_id, 0),
+        func.coalesce(candidates_query.c.daily_id, 0),
+    )
+    page = (
+        await session.execute(
+            select(candidates_query)
+            .order_by(*(column.asc() if oldest else column.desc() for column in order))
+            .offset(offset)
+            .limit(limit)
+        )
+    ).all()
+    parse_ids = {row.parse_id for row in page if row.parse_id is not None}
+    daily_ids = {row.daily_id for row in page if row.daily_id is not None}
+    parses = await session.execute(
         select(ParseResultRow, RawMessageVersion)
         .join(RawMessageVersion, ParseResultRow.message_version_id == RawMessageVersion.id)
-        .where(*where)
-        .join(RawMessage, RawMessageVersion.raw_message_id == RawMessage.id)
-        .order_by(
-            stamp.asc() if oldest else stamp.desc(),
-            ParseResultRow.id.asc() if oldest else ParseResultRow.id.desc(),
-        )
-        .offset(offset)
-        .limit(limit)
+        .where(ParseResultRow.id.in_(parse_ids))
         .options(selectinload(ParseResultRow.employee))
     )
-    items: list[InboxItem] = []
-    for row, ver in rows.all():
+    sources: dict[int, InboxItem] = {}
+    for row, ver in parses:
         msg = await message_out(session, ver.raw_message_id)
         assert msg is not None
         candidates: list[Employee] = []
         person = (row.data or {}).get("person") if row.kind is MessageKind.SCHEDULE else None
         if row.employee_unresolved and person:
             candidates = await candidates_by_surname(session, person["surname"])
-        items.append(
-            InboxItem(
-                parse=parse_out(row, ver.version),
-                message=msg,
-                candidates=[EmployeeBrief.model_validate(c) for c in candidates],
-                plan_change=await schedule_change_preview(session, row, settings)
-                if row.kind is MessageKind.SCHEDULE
-                else None,
-            )
+        sources[row.id] = InboxItem(
+            parse=parse_out(row, ver.version),
+            message=msg,
+            candidates=[EmployeeBrief.model_validate(c) for c in candidates],
+            plan_change=await schedule_change_preview(session, row, settings)
+            if row.kind is MessageKind.SCHEDULE
+            else None,
         )
 
-    counts_rows = await session.execute(
-        select(ParseResultRow.resolution, ParseResultRow.status, func.count())
-        .where(ParseResultRow.is_latest, ParseResultRow.kind != MessageKind.UNKNOWN)
-        .group_by(ParseResultRow.resolution, ParseResultRow.status)
+    reviews = {}
+    if daily_ids:
+        trip_details = await session.execute(
+            trip_dailies.active_reviews()
+            .where(Daily.id.in_(daily_ids))
+            .options(joinedload(Daily.employee), selectinload(Daily.intervals))
+        )
+        reviews = {
+            (daily.id, status.id): trip_dailies.review_out(daily, status, decision)
+            for daily, status, decision in trip_details
+        }
+    items: list[InboxItem | TripDailyInboxItem] = []
+    for entry in page:
+        source = sources.get(entry.parse_id)
+        if entry.daily_id is not None:
+            review = reviews.get((entry.daily_id, entry.status_id))
+            if review is not None:
+                items.append(TripDailyInboxItem(trip_daily=review, source=source))
+        elif source is not None:
+            items.append(source)
+    return InboxOut(
+        items=items, counts=await _inbox_counts(session, include_trip_dailies), total=total or 0
     )
-    counts: dict[str, int] = {"pending": 0, "resolved": 0, "auto": 0, "failed": 0, "partial": 0}
-    for resolution, status, n in counts_rows:
-        for view_name, members in INBOX_FILTERS.items():
-            if resolution in members:
-                counts[view_name] += n
-        if resolution is Resolution.PENDING and status is not ParseStatus.OK:
-            counts[status.value] += n
-    return InboxOut(items=items, counts=counts, total=total or 0)

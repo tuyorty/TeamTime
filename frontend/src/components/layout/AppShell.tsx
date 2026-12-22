@@ -57,7 +57,7 @@ function useNav(): NavItem[] {
 }
 
 function InboxCount() {
-  const n = useInbox("pending").data?.counts.pending ?? 0;
+  const n = useInbox("pending", "limit=1").data?.counts.pending ?? 0;
   if (!n) return null;
   return (
     <span className="ml-auto rounded-full bg-late-soft px-1.5 text-[11px] font-semibold leading-5 text-late-ink tnum" aria-label={`${n} ждут решения`}>

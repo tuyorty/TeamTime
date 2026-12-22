@@ -33,14 +33,20 @@ export function describeCell(c: DayCell): string {
   const trip = isCreditedTrip(c);
   const hours = dayHours(c);
   if (c.status) parts.push(STATUS[c.status].label);
-  if (trip) parts.push(`зачтено ${clock(hours.result)} при 100%`);
+  if (trip) parts.push(`за командировку ${clock(hours.trip)} при 100%`);
   if (c.plan?.kind === "work") parts.push(`план ${clock(c.plan.start)}–${clock(c.plan.end)}`);
   else if (c.plan?.kind === "off") parts.push("выходной по плану");
   else if (c.plan?.kind === "note") parts.push(`план: «${c.plan.note ?? ""}»`);
   if (c.fact) {
     const intervals = c.fact.intervals.map(([a, b]) => `${clock(a)}–${clock(b)}`).join(", ");
     parts.push(`${trip ? "по дейлику" : "факт"} ${intervals}`);
-    if (!trip) {
+    if (c.trip_daily_review === "pending") {
+      parts.push("зачёт по дейлику ждёт одобрения");
+    } else if (c.trip_daily_review === "rejected") {
+      parts.push("зачёт по дейлику отклонён");
+    } else if (trip && c.trip_credit_sec) {
+      parts.push(`по дейлику в зачёт ${clock(c.fact.result_sec)}`, `всего ${clock(hours.result)}`);
+    } else if (!trip) {
       parts.push(`часов ${clock(hours.worked)}`);
       if (hours.efficiency !== null) parts.push(`эффективность ${hours.efficiency}%`);
     }

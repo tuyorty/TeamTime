@@ -417,7 +417,7 @@ function RecentDays({
                 </td>
                 <td className="px-3 py-2 tnum">
                   {isCreditedTrip(d)
-                    ? "Командировка"
+                    ? d.trip_daily_review === "accepted" ? "Командировка + дейлик" : "Командировка"
                     : d.fact
                     ? d.fact.intervals.map(([a, b]) => `${hm(a)}–${hm(b)}`).join("; ")
                     : d.flags.includes("no_show_confirmed")
@@ -429,7 +429,9 @@ function RecentDays({
                         : "—"}
                 </td>
                 <td className="px-3 py-2 text-right tnum">{hm(hours.worked)}</td>
-                <td className="px-3 py-2 text-right tnum">{hours.efficiency ?? "—"}</td>
+                <td className="px-3 py-2 text-right tnum" title={d.trip_credit_sec && d.fact ? "Эффективность по дейлику" : undefined}>
+                  {hours.efficiency ?? "—"}
+                </td>
                 <td className="px-3 py-2 text-right font-medium tnum">
                   {hm(hours.result)}
                 </td>
@@ -437,6 +439,8 @@ function RecentDays({
                   <span className="flex flex-wrap gap-1">
                     {d.late_sec ? <Badge tone="late">{d.flags.includes("no_show_confirmed") ? "Невыход, в опоздания" : "опоздание"} {hm(d.late_sec)}</Badge> : null}
                     {d.flags.includes("no_show_conflict") ? <Badge tone="deviation">Проверить невыход</Badge> : null}
+                    {d.trip_daily_review === "pending" ? <Badge tone="deviation">Дейлик на проверке</Badge> : null}
+                    {d.trip_daily_review === "rejected" ? <Badge>Зачёт дейлика отклонён</Badge> : null}
                     {d.early_leave_sec ? (
                       <Badge tone="deviation">ранний уход {hm(d.early_leave_sec)}</Badge>
                     ) : null}

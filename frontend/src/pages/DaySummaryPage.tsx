@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/field";
 import { Panel } from "@/components/ui/panel";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/cn";
-import { dayHours, isCreditedTrip } from "@/lib/day-hours";
+import { isCreditedTrip, tripCreditLabel } from "@/lib/day-hours";
 import { clock, dayMonth, hm, isoDate, parseDate } from "@/lib/format";
 
 function shiftDay(day: string, delta: number) {
@@ -164,7 +164,7 @@ export function DaySummary() {
                 <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pl-11 sm:contents">
                   <div className="grid justify-items-start gap-1 sm:justify-items-end">
                     {isCreditedTrip(row.cell) ? (
-                      <Badge tone="absence">Командировка · {hm(dayHours(row.cell).result)} · 100%</Badge>
+                      <Badge tone="absence">Командировка · {tripCreditLabel(row.cell)}</Badge>
                     ) : row.cell.fact ? (
                       <>
                         <span className="flex items-center gap-1 text-[13px] font-medium tnum">

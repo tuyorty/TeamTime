@@ -15,7 +15,7 @@ import { AxisTicks, DayStrip } from "@/components/domain/DayStrip";
 import { axisFor, type Axis } from "@/lib/axis";
 import { ErrorState, TruncationNote } from "@/components/domain/feedback";
 import { DEVIATION, STATUS } from "@/components/domain/states";
-import { dayHours, isCreditedTrip } from "@/lib/day-hours";
+import { dayHours, isCreditedTrip, tripCreditLabel } from "@/lib/day-hours";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from "@/components/ui/dropdown";
@@ -382,7 +382,7 @@ function CellBody({ cell, density }: { cell: DayCell; density: Density }) {
     return (
       <div className="grid gap-0.5 text-[12px]">
         <span className="flex items-center gap-1 text-absence-ink"><STATUS.business_trip.icon className="size-3.5" />Командировка</span>
-        <span className="font-medium tnum">{hm(dayHours(cell).result)} · 100%</span>
+        <span className="font-medium tnum">{tripCreditLabel(cell)}</span>
       </div>
     );
   }

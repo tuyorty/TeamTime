@@ -155,11 +155,13 @@ export const useMessage = (id: number | null | undefined) =>
   });
 
 /** ``filter`` — готовая строка параметров фильтров (employee, problem, kind) без «?». */
-export const useInbox = (view: string, filter = "") =>
-  useQuery({
-    queryKey: keys.inbox(view, filter),
+export const useInbox = (view: string, filter = "") => {
+  const admin = useMeta().data?.is_admin ?? false;
+  return useQuery({
+    queryKey: [...keys.inbox(view, filter), admin],
     queryFn: () => api.get<Inbox>(`/inbox?view=${view}${filter ? `&${filter}` : ""}`),
   });
+};
 
 export const useIdentities = () =>
   useQuery({ queryKey: keys.identities, queryFn: () => api.get<Identity[]>("/identities") });

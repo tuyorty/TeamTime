@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import type { DayCell, EmployeeBrief, Inbox, Message, Meta, PlanDay, Plans, PlanVersion } from "../src/api/types";
+import type { DayCell, EmployeeBrief, Inbox, InboxItem, Message, Meta, PlanDay, Plans, PlanVersion } from "../src/api/types";
 
 export const reviewEmployee: EmployeeBrief = {
   id: 701, full_name: "Соколов Степан Сергеевич", short_name: "Соколов С.С.",
@@ -56,7 +56,7 @@ export function scheduleReviewData() {
     iso_year: 2026, iso_week: 46, label: "46 неделя", week_start: days[0]!, days, required_days: days.slice(0, 6),
     rows: [{ employee: reviewEmployee, current: null, versions: [first, second], done_tasks: [], days_with_daily: 0, days_planned: 0 }],
   };
-  const inbox: Inbox = {
+  const inbox: Omit<Inbox, "items"> & { items: InboxItem[] } = {
     counts: { pending: 1, resolved: 0, auto: 0 }, total: 1,
     items: [{
       parse: message.parses[1]!, message, candidates: [],

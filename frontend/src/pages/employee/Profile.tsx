@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { copyText, formatPhone, phoneHref } from "@/lib/phone";
 import { clock, dayMonth, hm } from "@/lib/format";
-import { dayHours, isCreditedTrip } from "@/lib/day-hours";
+import { isCreditedTrip, tripCreditLabel } from "@/lib/day-hours";
 import { EmployeeCalculator } from "./Calculator";
 
 export function EmployeeProfile({ data }: { data: EmployeeDetail }) {
@@ -159,7 +159,7 @@ export function EmployeeProfile({ data }: { data: EmployeeDetail }) {
           ) : null}
           {row && isCreditedTrip(row.cell) ? (
             <p className="flex items-center gap-1.5 text-[13px] tnum">
-              <Clock3 className="size-3.5 text-ink-3" /> В зачёт {hm(dayHours(row.cell).result)} · 100%
+              <Clock3 className="size-3.5 text-ink-3" /> {tripCreditLabel(row.cell)}
             </p>
           ) : null}
           {row?.cell.status_note || plan?.note ? (

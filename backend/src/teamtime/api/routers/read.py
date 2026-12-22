@@ -164,6 +164,7 @@ async def message(session: SessionDep, raw_id: int) -> MessageOut:
 @router.get("/inbox", tags=["сообщения"], summary="Инбокс: что требует решения")
 async def inbox(
     session: SessionDep,
+    admin: IsAdminDep,
     view: Annotated[str, Query(pattern="^(pending|resolved|auto)$")] = "pending",
     employee: Annotated[
         str | None, Query(pattern=r"^(\d+|none)$", description="id сотрудника или none")
@@ -190,6 +191,7 @@ async def inbox(
         start=start,
         end=end,
         oldest=oldest,
+        include_trip_dailies=admin,
     )
 
 
