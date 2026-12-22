@@ -37,6 +37,12 @@ class StatusKind(StrEnum):
         return self is not StatusKind.REMOTE
 
 
+class TripDailyReview(StrEnum):
+    PENDING = "pending"
+    ACCEPTED = "accepted"
+    REJECTED = "rejected"
+
+
 STATUS_LABELS: dict[StatusKind, str] = {
     StatusKind.VACATION: "Отпуск",
     StatusKind.BUSINESS_TRIP: "Командировка",
@@ -176,7 +182,7 @@ class DayResult:
     status: StatusKind | None
 
     worked: int | None
-    """Зачтённые часы в секундах: 8 ч за командировку, 0 при невыходе."""
+    """Часы дейлика и командировки в секундах. При подтверждённом невыходе — 0."""
     result: Seconds | None
     """Итог с эффективностью; часы командировки засчитываются при 100%."""
     late: int | None
@@ -187,6 +193,7 @@ class DayResult:
     no_plan: bool
     """Был дейлик, но не было плана со временем: опоздание и недоработка не считаются."""
     flags: tuple[str, ...] = field(default=())
+    trip_daily_review: TripDailyReview | None = None
 
     @property
     def is_late(self) -> bool:
@@ -211,6 +218,7 @@ def compute_day(
     today: date,
     *,
     confirmed_no_show_seconds: int | None = None,
+    trip_daily_review: TripDailyReview = TripDailyReview.PENDING,
 ) -> DayResult:
     """Посчитать день. ``today`` нужен, чтобы отличить «ещё не прислал» от «не прислал»."""
     # Явная отметка в расписании действует вместе с его версией; ручной статус приоритетнее.
@@ -227,14 +235,17 @@ def compute_day(
     planned_work = effective_plan is not None and effective_plan.has_time and not holiday
 
     business_trip = status is StatusKind.BUSINESS_TRIP
-    worked: int | None
-    result: Seconds | None
+    worked = fact.worked_seconds if fact else None
+    daily_result = fact.effective_seconds if fact else None
+    result = daily_result
     if business_trip:
-        # Статус даёт фиксированный зачёт за календарный день; дейлик хранится как источник.
-        worked, result = BUSINESS_TRIP_CREDIT_SECONDS, Fraction(BUSINESS_TRIP_CREDIT_SECONDS)
-    else:
-        worked = fact.worked_seconds if fact else None
-        result = fact.effective_seconds if fact else None
+        include_daily = trip_daily_review is TripDailyReview.ACCEPTED
+        worked = BUSINESS_TRIP_CREDIT_SECONDS + (
+            fact.worked_seconds if fact and include_daily else 0
+        )
+        result = Fraction(BUSINESS_TRIP_CREDIT_SECONDS)
+        if include_daily and daily_result is not None:
+            result += daily_result
 
     late = early = under = None
     flags: list[str] = []
@@ -250,7 +261,7 @@ def compute_day(
         for name, value in (("late", late), ("early_leave", early), ("undertime", under)):
             if value:
                 flags.append(name)
-    if fact is not None and fact.effective_seconds is None and not business_trip:
+    if fact is not None and daily_result is None:
         flags.append("no_efficiency")
     if fact is not None and any(i.crosses_midnight for i in fact.intervals):
         flags.append("overnight")
@@ -313,6 +324,7 @@ def compute_day(
         planned=planned,
         no_plan=no_plan,
         flags=tuple(flags),
+        trip_daily_review=trip_daily_review if business_trip and fact is not None else None,
     )
 
 

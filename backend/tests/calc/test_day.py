@@ -14,6 +14,7 @@ from teamtime.calc import (
     format_hm,
     format_hms,
 )
+from teamtime.calc.day import TripDailyReview
 from teamtime.calc.duration import parse_hm
 from tests.calc.helpers import fact, note, off, work
 
@@ -49,23 +50,45 @@ def test_free_text_mention_of_vacation_is_not_an_absence():
 
 
 @pytest.mark.parametrize(
-    ("on", "plan", "rules", "daily"),
+    ("on", "plan", "rules", "daily", "worked", "credited"),
     [
-        (DAY, work("10:00-18:00"), RULES, fact("12:00-15:30", e=None)),
-        (DAY, None, DayRules(holidays=frozenset({DAY})), None),
-        (date(2026, 11, 1), off(), RULES, None),
+        (DAY, work("10:00-18:00"), RULES, fact("12:00-15:30", e=None), "11:30", "8:00"),
+        (DAY, work("10:00-18:00"), RULES, fact("12:00-15:30", e=80), "11:30", "10:48"),
+        (DAY, None, DayRules(holidays=frozenset({DAY})), None, "8:00", "8:00"),
+        (date(2026, 11, 1), off(), RULES, None, "8:00", "8:00"),
     ],
 )
-def test_business_trip_credits_eight_hours_once_on_each_marked_day(on, plan, rules, daily):
-    result = compute_day(on, plan, daily, StatusKind.BUSINESS_TRIP, rules, TODAY)
+def test_business_trip_adds_eight_hours_to_daily(on, plan, rules, daily, worked, credited):
+    result = compute_day(
+        on,
+        plan,
+        daily,
+        StatusKind.BUSINESS_TRIP,
+        rules,
+        TODAY,
+        trip_daily_review=TripDailyReview.ACCEPTED,
+    )
 
     assert result.state is DayState.ABSENCE
     assert result.fact is daily
-    assert result.worked == result.result == 8 * 3600
+    assert result.worked == parse_hm(worked)
+    assert result.result == parse_hm(credited)
     assert result.planned is result.late is result.early_leave is result.undertime is None
     expected_arrival = daily.start if daily else None
     assert result.arrival_start == expected_arrival
-    assert result.flags == ("business_trip_credited",)
+    assert "business_trip_credited" in result.flags
+    assert ("no_efficiency" in result.flags) == (daily is not None and daily.efficiency is None)
+
+
+@pytest.mark.parametrize("review", [TripDailyReview.PENDING, TripDailyReview.REJECTED])
+def test_trip_daily_requires_approval(review: TripDailyReview) -> None:
+    daily = fact("10:00-14:00", e=70)
+    result = compute_day(
+        DAY, None, daily, StatusKind.BUSINESS_TRIP, RULES, TODAY, trip_daily_review=review
+    )
+    assert result.worked == result.result == 8 * 3600
+    assert result.fact is daily
+    assert result.trip_daily_review is review
 
 
 def test_business_trip_credits_hours_when_older_no_show_conflicts():

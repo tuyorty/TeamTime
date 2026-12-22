@@ -17,7 +17,7 @@ from teamtime.bot.texts import (
     format_today,
     plural,
 )
-from teamtime.schemas import DayCellOut, EmployeeBrief, MonthSummaryOut, TodayOut, TodayRow
+from teamtime.schemas import DayCellOut, EmployeeBrief, FactOut, MonthSummaryOut, TodayOut, TodayRow
 
 
 @pytest.mark.parametrize(
@@ -66,8 +66,25 @@ def test_month_text_mentions_bonus_and_truncation() -> None:
     assert "По дейликам и командировкам: <b>150:00</b>" in text
 
 
-def test_trip_appears_in_day_summary_and_personal_day_without_daily() -> None:
+@pytest.mark.parametrize("has_daily", [False, True])
+def test_trip_appears_in_day_summary_and_personal_day(has_daily: bool) -> None:
     day = date(2026, 11, 8)
+    daily = (
+        FactOut(
+            start=36000,
+            end=46800,
+            intervals=[(36000, 46800)],
+            worked_sec=10800,
+            efficiency=80,
+            result_sec=8640,
+            tasks=[],
+            edited=False,
+            sent_at=None,
+            source="telegram",
+        )
+        if has_daily
+        else None
+    )
     cell = DayCellOut(
         date=day,
         state="absence",
@@ -75,9 +92,11 @@ def test_trip_appears_in_day_summary_and_personal_day_without_daily() -> None:
         status_label="Командировка",
         status_note=None,
         plan=None,
-        fact=None,
-        worked_sec=8 * 3600,
-        result_sec=8 * 3600,
+        fact=daily,
+        worked_sec=8 * 3600 + (10800 if has_daily else 0),
+        result_sec=8 * 3600 + (8640 if has_daily else 0),
+        trip_credit_sec=8 * 3600,
+        trip_daily_review="accepted" if has_daily else None,
         late_sec=None,
         early_leave_sec=None,
         undertime_sec=None,
@@ -102,19 +121,23 @@ def test_trip_appears_in_day_summary_and_personal_day_without_daily() -> None:
         TodayOut(
             date=day,
             now_sec=0,
-            worked_sec=8 * 3600,
+            worked_sec=cell.worked_sec,
             rows=[row],
             counts={"absent": 1},
             feed=[],
             week_pulse=[],
         )
     )
-    assert "Прислали дейлик: <b>0</b>" in summary
+    assert f"Прислали дейлик: <b>{int(has_daily)}</b>" in summary
     assert "Тест — <b>8:00</b> при 100%" in summary
-    assert "8:00</b> · с командировками" in summary
+    assert ("11:00" if has_daily else "8:00") + "</b> · с командировками" in summary
     personal = format_employee_day(row, day)
     assert "командировка · <b>8:00</b> в зачёт при 100%" in personal
-    assert "00:00" not in personal
+    if has_daily:
+        assert "в зачёт по дейлику 2:24" in summary
+        assert "<b>2:24</b> с учётом эффективности · всего <b>10:24</b>" in personal
+    else:
+        assert "00:00" not in personal
 
 
 def test_fix_link() -> None:

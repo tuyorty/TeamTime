@@ -7,6 +7,7 @@ from fractions import Fraction
 import pytest
 
 from teamtime.calc import DayRules, DayState, StatusKind, compute_day, summarize_month
+from teamtime.calc.day import TripDailyReview
 from teamtime.services.finance import amounts
 from tests.calc.helpers import fact, note, work
 
@@ -92,20 +93,30 @@ def test_vacation_excludes_exact_calendar_hours_with_short_day_and_holiday(
 
 
 @pytest.mark.parametrize("efficiency", [None, 85])
-def test_trip_keeps_source_fact_and_credits_fixed_hours_without_reducing_norm(efficiency):
+def test_trip_adds_credit_to_source_fact_without_reducing_norm(efficiency):
     daily = fact("12:00-19:00", e=efficiency)
-    trip = day(2, StatusKind.BUSINESS_TRIP, daily)
+    trip = compute_day(
+        date(2026, 2, 2),
+        work("10:00-18:00"),
+        daily,
+        StatusKind.BUSINESS_TRIP,
+        RULES,
+        TODAY,
+        trip_daily_review=TripDailyReview.ACCEPTED,
+    )
     assert trip.fact is daily
     assert trip.state is DayState.ABSENCE
-    assert trip.worked == trip.result == 8 * 3600
+    credited = 8 * 3600 + 7 * 36 * (efficiency or 0)
+    assert trip.worked == 15 * 3600 and trip.result == credited
     assert trip.planned is trip.late is trip.early_leave is trip.undertime is None
     assert "business_trip_credited" in trip.flags
-    assert "no_efficiency" not in trip.flags
+    assert ("no_efficiency" in trip.flags) == (efficiency is None)
     summary = summarize_month([trip], norm=80 * 3600, hourly_rate=Decimal(500), rules=RULES)
-    assert summary.worked == summary.result == summary.total == 8 * 3600
+    assert summary.worked == 15 * 3600
+    assert summary.result == summary.total == credited
     assert summary.norm == summary.base_norm == 76 * 3600
     assert summary.norm_reduction == summary.norm_excluded_days == 0
-    assert summary.days_worked == summary.days_without_efficiency == 0
+    assert summary.days_worked == 0 and summary.days_without_efficiency == (efficiency is None)
     restored = day(2, daily=daily)
     assert restored.worked == 7 * 3600
     assert restored.late == 2 * 3600

@@ -17,6 +17,7 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from teamtime.calc import STATUS_LABELS, StatusKind
+from teamtime.calc.day import TripDailyReview
 from teamtime.calc.duration import format_hm
 from teamtime.schemas import DayCellOut, MonthOut, MonthSummaryOut, WeekOut
 
@@ -48,12 +49,19 @@ def _plan_text(c: DayCellOut) -> str:
     return f"{format_hm(c.plan.start)}–{format_hm(c.plan.end)}"
 
 
-def _day_credit(c: DayCellOut) -> tuple[Duration | None, int | None, Duration | None]:
+def _day_credit(c: DayCellOut) -> tuple[Duration | None, int | float | None, Duration | None]:
     """Рабочие часы, эффективность и зачёт для экспорта одного дня."""
     if c.status is StatusKind.BUSINESS_TRIP:
+        efficiency: int | float | None = 100
+        if c.fact is not None and c.trip_daily_review is TripDailyReview.ACCEPTED:
+            efficiency = (
+                round(100 * c.result_sec / c.worked_sec, 2)
+                if c.fact.result_sec is not None and c.result_sec is not None and c.worked_sec
+                else None
+            )
         return (
             Duration(c.worked_sec) if c.worked_sec is not None else None,
-            100,
+            efficiency,
             Duration(c.result_sec) if c.result_sec is not None else None,
         )
     if c.fact is None:
@@ -63,6 +71,16 @@ def _day_credit(c: DayCellOut) -> tuple[Duration | None, int | None, Duration | 
         c.fact.efficiency,
         Duration(c.fact.result_sec) if c.fact.result_sec is not None else None,
     )
+
+
+def _status_text(c: DayCellOut) -> str:
+    if "no_show_confirmed" in c.flags:
+        return "Подтверждённый невыход"
+    if c.trip_daily_review is TripDailyReview.PENDING:
+        return "Командировка · дейлик ждёт одобрения"
+    if c.trip_daily_review is TripDailyReview.REJECTED:
+        return "Командировка · зачёт по дейлику отклонён"
+    return STATUS_LABELS[c.status] if c.status else ""
 
 
 def day_rows(name: str, position: str, cells: Sequence[DayCellOut]) -> list[list[Any]]:
@@ -80,8 +98,7 @@ def day_rows(name: str, position: str, cells: Sequence[DayCellOut]) -> list[list
             "; ".join(f"{format_hm(a)}–{format_hm(b)}" for a, b in f.intervals) if f else "",
             *_day_credit(c),
             Duration(c.late_sec) if c.late_sec else None,
-            "Подтверждённый невыход" if "no_show_confirmed" in c.flags
-            else STATUS_LABELS[c.status] if c.status else "",
+            _status_text(c),
             " · ".join(f.tasks) if f else "",
         ])  # fmt: skip
     return rows
@@ -265,7 +282,7 @@ def week_grid_rows(week: WeekOut) -> tuple[list[str], list[list[Any]]]:
         row: list[Any] = [r.employee.short_name, r.employee.position]
         for c in r.cells:
             f = c.fact
-            status = STATUS_LABELS[c.status] if c.status else ""
+            status = _status_text(c) if c.status else ""
             row += [
                 status
                 if status and (not f or c.status is StatusKind.BUSINESS_TRIP)

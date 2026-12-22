@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from teamtime.calc import DayResult, FactInput, PlanInput, compute_day
+from teamtime.calc.day import StatusKind, TripDailyReview
 from teamtime.calc.no_show import confirmed_shift_end
 from teamtime.core import clock
 from teamtime.db.models import (
@@ -32,6 +33,7 @@ from teamtime.db.models import (
     Resolution,
     SchedulePlan,
     Source,
+    TripDailyDecision,
 )
 from teamtime.parsing import Interval
 from teamtime.services.settings import AppSettings
@@ -394,6 +396,22 @@ async def load_cells(
     statuses = {
         (s.employee_id, s.date): s for s in await current_statuses(session, start, end, ids)
     }
+    trip_daily_ids = [
+        dailies[key].id
+        for key, status in statuses.items()
+        if status.kind is StatusKind.BUSINESS_TRIP and key in dailies
+    ]
+    trip_reviews: dict[tuple[int, int], TripDailyReview] = {}
+    if trip_daily_ids:
+        decisions = await session.scalars(
+            select(TripDailyDecision).where(TripDailyDecision.daily_id.in_(trip_daily_ids))
+        )
+        trip_reviews = {
+            (row.daily_id, row.status_id): (
+                TripDailyReview.ACCEPTED if row.accepted else TripDailyReview.REJECTED
+            )
+            for row in decisions
+        }
     no_shows = {
         (row.employee_id, row.date): row
         for row in await session.scalars(
@@ -435,6 +453,9 @@ async def load_cells(
                 settings_on(settings, versions, day).day_rules(),
                 today,
                 confirmed_no_show_seconds=no_show.seconds if no_show else None,
+                trip_daily_review=trip_reviews.get((daily.id, status.id), TripDailyReview.PENDING)
+                if daily and status
+                else TripDailyReview.PENDING,
             )
             automatic_late_sec = result.late if no_show is None else None
             lateness_override = lateness_overrides.get(key)

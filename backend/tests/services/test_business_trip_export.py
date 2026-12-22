@@ -11,7 +11,7 @@ DAY = date(2026, 11, 8)
 
 
 @pytest.mark.parametrize("has_daily", [False, True])
-def test_trip_export_keeps_daily_arrival_but_uses_fixed_credit(has_daily: bool) -> None:
+def test_trip_export_keeps_intervals_and_adds_daily_to_fixed_credit(has_daily: bool) -> None:
     fact = (
         {
             "start": 36000,
@@ -28,6 +28,9 @@ def test_trip_export_keeps_daily_arrival_but_uses_fixed_credit(has_daily: bool) 
         if has_daily
         else None
     )
+    worked = 28800 + (10800 if has_daily else 0)
+    credited = 28800 + (8640 if has_daily else 0)
+    efficiency = 94.55 if has_daily else 100
     cell = DayCellOut.model_validate(
         {
             "date": DAY,
@@ -37,8 +40,10 @@ def test_trip_export_keeps_daily_arrival_but_uses_fixed_credit(has_daily: bool) 
             "status_note": None,
             "plan": None,
             "fact": fact,
-            "worked_sec": 28800,
-            "result_sec": 28800,
+            "worked_sec": worked,
+            "result_sec": credited,
+            "trip_credit_sec": 28800,
+            "trip_daily_review": "accepted" if has_daily else None,
             "late_sec": None,
             "early_leave_sec": None,
             "undertime_sec": None,
@@ -49,7 +54,7 @@ def test_trip_export_keeps_daily_arrival_but_uses_fixed_credit(has_daily: bool) 
     )
     exported = export.day_rows("Тест", "", [cell])[0]
     assert exported[5:8] == ([36000, 46800, "10:00–13:00"] if has_daily else [None, None, ""])
-    assert exported[8:13] == [28800, 100, 28800, None, "Командировка"]
+    assert exported[8:13] == [worked, efficiency, credited, None, "Командировка"]
 
     week = WeekOut.model_validate(
         {
@@ -69,7 +74,7 @@ def test_trip_export_keeps_daily_arrival_but_uses_fixed_credit(has_daily: bool) 
                         "is_active": True,
                     },
                     "cells": [cell],
-                    "totals": {"worked_sec": 28800, "result_sec": 28800},
+                    "totals": {"worked_sec": worked, "result_sec": credited},
                     "plan": None,
                 }
             ],
@@ -83,7 +88,7 @@ def test_trip_export_keeps_daily_arrival_but_uses_fixed_credit(has_daily: bool) 
         "Командировка",
         36000 if has_daily else None,
         46800 if has_daily else None,
-        28800,
-        100,
-        28800,
+        worked,
+        efficiency,
+        credited,
     ]

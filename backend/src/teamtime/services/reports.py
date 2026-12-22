@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from teamtime.calc import STATUS_LABELS, DayState, MonthSummary, StatusKind, summarize_month
+from teamtime.calc.day import BUSINESS_TRIP_CREDIT_SECONDS
 from teamtime.calc.duration import truncate_seconds
 from teamtime.core import clock
 from teamtime.db.models import (
@@ -158,6 +159,10 @@ def cell_out(cell: DayCell) -> DayCellOut:
         else None,
         worked_sec=r.worked,
         result_sec=truncate_seconds(r.result) if r.result is not None else None,
+        trip_credit_sec=BUSINESS_TRIP_CREDIT_SECONDS
+        if r.status is StatusKind.BUSINESS_TRIP
+        else None,
+        trip_daily_review=r.trip_daily_review,
         late_sec=r.late,
         early_leave_sec=r.early_leave,
         undertime_sec=r.undertime,

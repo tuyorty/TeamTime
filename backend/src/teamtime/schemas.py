@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from teamtime.calc import DayState, StatusKind
+from teamtime.calc.day import TripDailyReview
 from teamtime.db.models import Resolution, Source, TopicKind
 from teamtime.parsing import MessageKind, ParseStatus, PlanDayKind
 
@@ -179,6 +180,8 @@ class DayCellOut(BaseModel):
     fact: FactOut | None
     worked_sec: int | None = Field(None, description="Часы в зачёт за день")
     result_sec: int | None = Field(None, description="Часы в зачёт с учётом эффективности")
+    trip_credit_sec: int | None = Field(None, description="Часы в зачёт за командировку")
+    trip_daily_review: TripDailyReview | None = None
     late_sec: int | None = Field(
         description="Опоздание или часы подтверждённого невыхода; None — не применимо"
     )
@@ -592,6 +595,24 @@ class InboxItem(BaseModel):
     plan_change: ScheduleChangePreview | None = None
 
 
+class TripDailyReviewOut(BaseModel):
+    employee: EmployeeBrief
+    date: date
+    daily_id: int
+    status_id: int
+    intervals: list[tuple[int, int]]
+    daily_worked_sec: int
+    daily_credit_sec: int | None
+    trip_credit_sec: int
+    state: TripDailyReview
+    decision_note: str
+
+
+class TripDailyInboxItem(BaseModel):
+    trip_daily: TripDailyReviewOut
+    source: InboxItem | None = None
+
+
 class ScheduleDayChange(BaseModel):
     date: date
     previous: PlanOut | None
@@ -613,7 +634,7 @@ class ScheduleChangePreview(BaseModel):
 
 
 class InboxOut(BaseModel):
-    items: list[InboxItem]
+    items: list[InboxItem | TripDailyInboxItem]
     counts: dict[str, int]
     total: int = 0
     """Сколько записей подходит под фильтры (в items — не больше лимита)."""

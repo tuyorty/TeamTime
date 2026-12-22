@@ -139,6 +139,6 @@ def summarize_month(
         days_worked=sum(1 for d in days if d.state is DayState.WORKED),
         days_missing=sum(1 for d in days if d.state is DayState.MISSING),
         days_no_plan=sum(1 for d in days if d.no_plan),
-        days_without_efficiency=sum(1 for d in days if d.worked is not None and d.result is None),
+        days_without_efficiency=sum("no_efficiency" in d.flags for d in days),
         statuses=dict(statuses),
     )

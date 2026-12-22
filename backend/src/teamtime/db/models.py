@@ -631,6 +631,22 @@ class DayStatus(Timestamped, Base):
     )
 
 
+class TripDailyDecision(Timestamped, Base):
+    """Решение по конкретным версиям статуса командировки и дейлика."""
+
+    __tablename__ = "trip_daily_decisions"
+
+    daily_id: Mapped[int] = mapped_column(
+        ForeignKey("dailies.id", ondelete="CASCADE"), primary_key=True
+    )
+    status_id: Mapped[int] = mapped_column(
+        ForeignKey("day_statuses.id", ondelete="CASCADE"), primary_key=True
+    )
+    accepted: Mapped[bool] = mapped_column(Boolean)
+    decided_by: Mapped[str] = mapped_column(String(100))
+    note: Mapped[str] = mapped_column(Text)
+
+
 # --- служебное ---------------------------------------------------------------------------------
 
 

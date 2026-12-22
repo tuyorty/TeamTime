@@ -7,6 +7,7 @@ from html import escape
 from textwrap import wrap
 
 from teamtime.calc import DayState, StatusKind
+from teamtime.calc.day import TripDailyReview
 from teamtime.calc.duration import format_hm
 from teamtime.schemas import (
     DayCellOut,
@@ -21,6 +22,10 @@ from teamtime.services.reports import MONTHS_GENITIVE
 
 WEEKDAYS = ("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 WEEKDAYS_CAP = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+TRIP_DAILY_NOTES: dict[TripDailyReview | None, str] = {
+    TripDailyReview.PENDING: "зачёт по дейлику ждёт одобрения",
+    TripDailyReview.REJECTED: "зачёт по дейлику отклонён",
+}
 
 
 def plural(n: int, one: str, few: str, many: str) -> str:
@@ -66,10 +71,20 @@ def plan_text(cell: DayCellOut) -> str:
 def fact_text(cell: DayCellOut) -> str:
     fact = cell.fact
     if cell.status is StatusKind.BUSINESS_TRIP:
-        credit = f"командировка · <b>{format_hm(cell.result_sec)}</b> в зачёт при 100%"
+        credit = f"командировка · <b>{format_hm(cell.trip_credit_sec)}</b> в зачёт при 100%"
         if fact:
             intervals = "; ".join(span(start, end) for start, end in fact.intervals)
-            return f"{credit} · дейлик: {short_text(intervals, 240)}"
+            if note := TRIP_DAILY_NOTES.get(cell.trip_daily_review):
+                return f"{credit} · дейлик: {short_text(intervals, 240)} · {note}"
+            daily_credit = (
+                f"<b>{format_hm(fact.result_sec)}</b> с учётом эффективности"
+                if fact.result_sec is not None
+                else "эффективность не указана"
+            )
+            return (
+                f"{credit} · дейлик: {short_text(intervals, 240)}, {daily_credit}"
+                f" · всего <b>{format_hm(cell.result_sec)}</b>"
+            )
         return credit
     if fact is None:
         if "no_show_confirmed" in cell.flags:
@@ -192,7 +207,7 @@ def format_day_summary(report: TodayOut) -> str:
             "",
             "<b>Командировки</b>",
             *(
-                f"• {_name(row.employee)} — <b>{format_hm(row.cell.result_sec)}</b> при 100%"
+                f"• {_name(row.employee)} — <b>{format_hm(row.cell.trip_credit_sec)}</b> при 100%"
                 for row in trips
             ),
         ]
@@ -206,14 +221,12 @@ def format_day_summary(report: TodayOut) -> str:
                 if fact.efficiency is not None
                 else " · эффективность не указана"
             )
+            note = TRIP_DAILY_NOTES.get(row.cell.trip_daily_review, "")
+            if row.cell.trip_daily_review is TripDailyReview.ACCEPTED:
+                note = f"в зачёт по дейлику {format_hm(fact.result_sec)}"
             lines.append(
-                f"• <b>{_name(row.employee)}</b> — "
-                + f"{format_hm(fact.worked_sec)}{efficiency}"
-                + (
-                    " · по дейлику, зачёт по командировке выше"
-                    if row.cell.status is StatusKind.BUSINESS_TRIP
-                    else ""
-                )
+                f"• <b>{_name(row.employee)}</b> — {format_hm(fact.worked_sec)}{efficiency}"
+                + (f" · {note}" if note else "")
             )
     return "\n".join(lines)
 

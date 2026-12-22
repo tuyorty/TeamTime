@@ -18,7 +18,7 @@ from teamtime.db.models import (
     StatusRequest,
 )
 from teamtime.schemas import EmployeeBrief, Schema
-from teamtime.services import diagnostics, manual, status_requests
+from teamtime.services import diagnostics, manual, status_requests, trip_dailies
 from teamtime.services.history import salary_for
 
 router = APIRouter(tags=["экраны"])
@@ -47,6 +47,18 @@ class StatusRequestsOut(BaseModel):
 class DecisionIn(BaseModel):
     accepted: bool
     note: str = Field("", max_length=500)
+
+
+@router.post("/admin/trip-dailies/{daily_id}/{status_id}/decision", status_code=204)
+async def decide_trip_daily(
+    daily_id: int, status_id: int, body: DecisionIn, session: SessionDep, actor: AdminDep
+) -> None:
+    try:
+        await trip_dailies.decide(
+            session, daily_id, status_id, accepted=body.accepted, actor=actor, note=body.note
+        )
+    except trip_dailies.TripDailyError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/admin/status-requests", summary="Заявки сотрудников на статусы")
